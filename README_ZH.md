@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="KOReader 离线地图标志" width="112" height="112">
+
 # KOReader Offline Maps
 
 [English](README.md) | **简体中文** · [更新记录](CHANGELOG.md)

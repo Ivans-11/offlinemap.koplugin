@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="KOReader Offline Maps logo" width="112" height="112">
+
 # KOReader Offline Maps
 
 **English** | [简体中文](README_ZH.md) · [Changelog](CHANGELOG.md)

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">KOReader Offline Maps</title>
+  <desc id="desc">A teal book with a transparent bookmark-shaped K and location pin on a transparent background.</desc>
+  <!-- K letterform adapted from https://github.com/koreader/koreader/blob/master/resources/koreader.svg -->
+  <defs>
+    <clipPath id="cover"><rect x="36" y="16" width="172" height="224" rx="28"/></clipPath>
+    <mask id="green-only" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256" style="mask-type:luminance">
+      <rect x="48" y="16" width="172" height="224" rx="28" fill="#fff"/>
+      <rect x="42" y="16" width="172" height="224" rx="28" fill="#000"/>
+      <rect x="36" y="16" width="172" height="224" rx="28" fill="#fff"/>
+      <g clip-path="url(#cover)" fill="#000">
+        <g transform="translate(20 16) scale(1.08 .9)">
+          <path d="M37.955 118.156 51.299 107.012 64.643 118.156V-14.348H37.955Z"/>
+          <path d="M165.576 118.156C156.193 118.176 146.404 118.117 143.229 118.156C124.756 118.406 124.342 114.805 118.396 110.059C109.318 102.817 88.604 82.223 78.447 72.813C74.986 69.602 73.025 65.871 73.025 62.379V59.535C73.025 54.891 74.775 50.410 77.924 46.992L134.654-14.523H169.396L99.877 59.734C105.811 66.715 125.783 86.133 151.646 108.191C157.072 112.820 161.244 116.316 165.576 118.156Z"/>
+        </g>
+        <path fill-rule="evenodd" d="M122 134C100.461 134 83 151.461 83 173C83 193 105 215 122 231C139 215 161 193 161 173C161 151.461 143.539 134 122 134ZM122 152A21 21 0 1 1 122 194A21 21 0 1 1 122 152Z"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="256" height="256" fill="#00a89c" mask="url(#green-only)"/>
+</svg>

@@ -1,0 +1,274 @@
+package.path = "./?.lua;" .. package.path
+local dir = assert(arg[1], "Pass the fixture directory")
+local base = assert(arg[2], "Pass the KOReader base source directory")
+for i = 3, #arg do assert(loadfile(arg[i])) end -- parse every shipped Lua file
+package.path = base .. "/?.lua;" .. base .. "/thirdparty/?.lua;" .. package.path
+-- The device supplies ffi.loadlib; host tests use the system SQLite library.
+require("ffi").loadlib = function(name)
+    assert(name == "sqlite3")
+    return require("ffi").load("libsqlite3.so.0")
+end
+local total = 0
+local function test(name, fn)
+    fn()
+    total = total + 1
+    print("ok " .. total .. " - " .. name)
+end
+local function eq(a, b) assert(a == b, tostring(a) .. " ~= " .. tostring(b)) end
+local function near(a, b) assert(math.abs(a - b) < 1e-6) end
+local Geo = require("offlinemap/geo")
+local MBTiles = require("offlinemap/mbtiles")
+local Model = require("offlinemap/model")
+local Raster = require("offlinemap/raster")
+local I18n = require("offlinemap/i18n")
+local function tileData(name)
+    local map = MBTiles.open(dir .. "/" .. name .. ".mbtiles")
+    local data = map:getTile(2, 1, 0)
+    map:close()
+    return data
+end
+test("Mercator round trips, poles and TMS conversion", function()
+    for _, z in ipairs({0, 8, 22}) do
+        for _, point in ipairs({ {0, 0}, {116.4, 39.9}, {-179.9, -80}, {179.9, 80} }) do
+            local x, y = Geo.project(point[1], point[2], z)
+            local lon, lat = Geo.unproject(x, y, z)
+            near(lon, point[1]); near(lat, point[2])
+        end
+    end
+    eq(Geo.tmsRow(0, 3), 7); eq(Geo.tmsRow(7, 3), 0)
+    local x, y = Geo.normalize(-1, 100, 2)
+    eq(x, 3); assert(y < 4)
+    assert(not Geo.numbers("1,NaN,3", 3))
+    assert(not Geo.numbers("1,,3", 3))
+end)
+test("MBTiles uses a read-only connection and copies binary tile data", function()
+    local map = MBTiles.open(dir .. "/sparse.mbtiles")
+    local tile = map:getTile(2, 1, 1)
+    eq(tile, "\0\1\255\0")
+    assert(not pcall(map.db.exec, map.db, "DELETE FROM tiles"))
+    eq(tonumber(map.db:rowexec("SELECT count(*) FROM tiles")), 2)
+    map:close(); map:close()
+    eq(tile, "\0\1\255\0") -- survives statement reset and connection close
+    assert(not pcall(MBTiles.open, dir .. "/does_not_exist.mbtiles"))
+    assert(not io.open(dir .. "/does_not_exist.mbtiles", "rb"))
+end)
+test("TMS, XYZ, PNG, JPEG and normalized tiles views", function()
+    for _, name in ipairs({"tms", "xyz", "normalized"}) do
+        local map = MBTiles.open(dir .. "/" .. name .. ".mbtiles")
+        local bytes = map:getTile(2, 1, 0)
+        local row = name == "xyz" and 0 or 3
+        local hex = bytes:gsub(".", function(c) return string.format("%02X", c:byte()) end)
+        eq(hex, map.db:rowexec("SELECT hex(tile_data) FROM tiles WHERE zoom_level=2 AND tile_column=1 AND tile_row=" .. row))
+        eq(map:getTile(2, -3, 0), bytes)
+        eq(map:getTile(2, 1, -1), nil)
+        eq(map:getTile(3, 0, 0), nil)
+        eq(map.start.z, 2); near(map.start.x, 2); near(map.start.y, 2)
+        eq(map.format, name == "xyz" and "jpeg" or "png")
+        map:close()
+    end
+end)
+test("unsupported formats and invalid databases", function()
+    local map = MBTiles.open(dir .. "/vector.mbtiles")
+    eq(map.kind, "vector"); assert(not Raster.supports(map:info())); map:close()
+    for _, name in ipairs({"empty", "broken", "invalid"}) do
+        assert(not pcall(MBTiles.open, dir .. "/" .. name .. ".mbtiles"))
+    end
+end)
+test("invalid saved position falls back; zoom preserves location across sparse levels", function()
+    local map = MBTiles.open(dir .. "/sparse.mbtiles")
+    local model = Model.new(map, {}, {z=3, x=0, y=0})
+    eq(model.z, 2); eq(model.x, 1.5); eq(model.y, 1.5)
+    assert(model:zoom(1)); eq(model.z, 4); eq(model.x, 6); eq(model.y, 6)
+    assert(not model:zoom(1)); assert(model:zoom(-1)); eq(model.x, 1.5)
+    model:pan(-512, -10000); eq(model.x, 3.5); eq(model.y, 0)
+    model:close()
+end)
+test("tile cache avoids repeated reads and frees images on eviction and close", function()
+    local freed, reads = 0, 0
+    local model = Model.new({ start={z=6,x=0,y=0}, zooms={6}, close=function() end,
+        getTile=function(_, z, x)
+            reads = reads + 1
+            if x ~= 63 then return x end -- missing tile
+        end },
+        { render=function(_, x)
+            if x == 62 then return nil, "decode error" end
+            return {free=function() freed=freed+1 end}, nil, 65536
+        end })
+    for x=0,32 do assert(model:tile(6,x,0)) end
+    eq(freed, 1) -- the 33rd tile exceeds the 2 MiB budget
+    for _, x in ipairs({62, 63}) do
+        local before = reads
+        eq(model:tile(6,x,0), nil); eq(model:tile(6,x,0), nil)
+        eq(reads, before + 1)
+    end
+    eq(model.last_error, "decode error")
+    model:close(); model:close(); eq(freed, 33)
+end)
+test("raster dimensions are validated and conversion failures release images", function()
+    for _, name in ipairs({"tms", "xyz"}) do
+        local data = tileData(name)
+        local w, h = Raster.dimensions(data)
+        eq(w, 256); eq(h, 256)
+        assert(not Raster.dimensions(data:sub(1,12)))
+    end
+    assert(not Raster.dimensions("not an image"))
+    local old_render, old_bb = package.loaded["ui/renderimage"], package.loaded["ffi/blitbuffer"]
+    local freed_original, freed_scaled = 0, 0
+    local original = {free=function() freed_original=freed_original+1 end}
+    local scaled = {free=function() freed_scaled=freed_scaled+1 end}
+    local result
+    package.loaded["ui/renderimage"] = {
+        renderImageData=function() return original end,
+        scaleBlitBuffer=function() return result end,
+    }
+    package.loaded["ffi/blitbuffer"] = {new=function() error("allocation failed") end}
+    local renderer = Raster.new()
+    local png = tileData("tms")
+    local image, err = renderer:render(png,256)
+    eq(image, nil); assert(err); eq(freed_original, 1)
+    result = scaled
+    image, err = renderer:render(png,256)
+    eq(image, nil); assert(err); eq(freed_original, 2); eq(freed_scaled, 1)
+    package.loaded["ui/renderimage"], package.loaded["ffi/blitbuffer"] = old_render, old_bb
+end)
+test("locale catalogs support extension and fall back to English", function()
+    local locale
+    G_reader_settings = {readSetting=function() return locale end}
+    for _, lang in ipairs({"zh_CN", "zh_TW", "zh-Hant-TW", "zh_TW.UTF-8"}) do
+        locale = lang; eq(I18n("Close"), "退出")
+    end
+    for _, lang in ipairs({"en_US", "ja", ""}) do
+        locale = lang; eq(I18n("Close"), "Close")
+    end
+    locale = "zh_TW"; eq(I18n.format("Format: %s", "png"), "格式：png")
+    locale = "de"; eq(I18n.format("Format: %s", "png"), "Format: png")
+    -- Simulate adding a future catalog, without shipping another language.
+    package.preload["offlinemap/locales/es"] = function() return {Close="Cerrar"} end
+    package.preload["offlinemap/locales/es_MX"] = function() return {Info="Información"} end
+    locale = "es-MX"
+    eq(I18n("Info"), "Información")
+    eq(I18n("Close"), "Cerrar")
+    eq(I18n("Start"), "Start")
+    locale = "zh_TW"; eq(I18n("Close"), "退出")
+    package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
+    G_reader_settings = nil
+end)
+test("file opening restores independent per-map metadata without a plugin menu", function()
+    local registry = { known_providers = {} }
+    local registrations, viewer, records = 0, nil, {}
+    function registry:addProvider(extension, mimetype, provider)
+        eq(extension, "mbtiles"); eq(mimetype, "application/x-mbtiles")
+        registrations = registrations + 1
+        self.known_providers[provider.provider] = provider
+    end
+    local stubs = {
+        ["document/documentregistry"] = registry,
+        ["ui/widget/container/widgetcontainer"] = {extend=function(_, class) return class end},
+        ["docsettings"] = {open=function(_, file)
+            records[file] = records[file] or {unrelated="keep"}
+            return {
+                readSetting=function(_, key) return records[file][key] end,
+                saveSetting=function(_, key, value) records[file][key]=value end,
+                flush=function() return dir end,
+            }
+        end},
+        ["offlinemap/raster"] = {supports=Raster.supports, new=function() return {} end},
+        ["offlinemap/viewer"] = {new=function(_, config) return config end},
+        ["ui/uimanager"] = {show=function(_, widget) viewer=widget end},
+        ["ui/widget/infomessage"] = {}, ["logger"] = {},
+    }
+    local original = {}
+    for name, stub in pairs(stubs) do original[name] = package.loaded[name]; package.loaded[name] = stub end
+    local plugin = dofile("main.lua")
+    plugin:init(); plugin:init()
+    eq(registrations, 1)
+    local provider = registry.known_providers.offlinemap
+    assert(provider.order and not provider.callback) -- KOReader dispatches to plugin:openFile
+    eq(provider.enabled_func("book.epub"), false) -- no generic/duplicate Open with entry
+    local a, b = dir .. "/tms.mbtiles", dir .. "/xyz.mbtiles"
+    plugin:openFile(a)
+    viewer.model:zoom(1); viewer.model:pan(64, 32)
+    local state_a = viewer.model:state()
+    assert(viewer.on_save(state_a)); viewer.model:close()
+    plugin:openFile(b)
+    eq(viewer.model.z, 2) -- does not inherit A's zoom or position
+    viewer.model:pan(-64, -32)
+    local state_b = viewer.model:state()
+    assert(viewer.on_save(state_b)); viewer.model:close()
+    for file, state in pairs({[a]=state_a, [b]=state_b}) do
+        plugin:openFile(file)
+        eq(viewer.model.z, state.z); near(viewer.model.x, state.x); near(viewer.model.y, state.y)
+        eq(records[file].unrelated, "keep")
+        viewer.model:close()
+    end
+    for name in pairs(stubs) do package.loaded[name] = original[name] end
+end)
+test("viewer keys and rotation preserve map state and toolbar navigation", function()
+    local widget = {}
+    function widget:extend(config) return setmetatable(config or {}, {__index=self}) end
+    function widget:new(config) return self:extend(config) end
+    function widget:free() self[1].freed = true end
+    local width, height, rotation, browser_layouts = 600, 800, 0, 0
+    local device = {
+        hasKeys=function() return true end,
+        screen={getWidth=function() return width end, getHeight=function() return height end,
+            getRotationMode=function() return rotation end,
+            setRotationMode=function(_, mode) rotation=mode; width,height=height,width end},
+        input={group={Back={"Back"}, PgBack={"LPgBack", "RPgBack"}, PgFwd={"LPgFwd", "RPgFwd"}}},
+    }
+    local closed, focused = false, false
+    local buttons = widget:extend{
+        layout={}, selected={x=3,y=1}, FORCED_FOCUS=4,
+        getSize=function() return {h=50} end,
+        handleEvent=function(_, event) if event.name == "Unfocus" then focused=false end end,
+        refocusWidget=function() focused=true end,
+    }
+    local stubs = {
+        ["device"]=device, ["ui/event"]={new=function(_, name) return {name=name} end},
+        ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end},
+        ["ui/widget/buttontable"]=buttons, ["ffi/blitbuffer"]={}, ["ui/font"]={}, ["logger"]={},
+        ["apps/filemanager/filemanager"]={instance={reinit=function() browser_layouts=browser_layouts+1 end}},
+    }
+    for _, name in ipairs({"ui/widget/container/inputcontainer", "ui/widget/widget", "ui/geometry",
+        "ui/gesturerange", "ui/widget/textwidget", "ui/widget/verticalgroup", "ui/widget/infomessage"}) do
+        stubs[name] = widget
+    end
+    local original = {}
+    for name, stub in pairs(stubs) do original[name]=package.loaded[name]; package.loaded[name]=stub end
+    local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
+    local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
+    viewer:init()
+    local function key(name)
+        local binding = viewer.key_events[name]
+        assert(viewer["on" .. (binding.event or name)](viewer, binding.args))
+    end
+    local start = model:state()
+    key("MapRight"); assert(model.x > start.x)
+    key("MapLeft"); near(model.x, start.x)
+    key("MapDown"); assert(model.y > start.y)
+    key("MapUp"); near(model.y, start.y)
+    key("ZoomIn"); eq(model.z, start.z+1)
+    key("ZoomOut"); eq(model.z, start.z)
+    key("MapControls"); assert(focused and viewer.buttons.key_events_enabled)
+    for _, mode in ipairs({1, 0}) do
+        local old_layout, state = viewer[1], model:state()
+        viewer.pan = {x=100,y=50} -- discard a drag begun in the old orientation
+        viewer:onSetRotationMode(mode)
+        assert(old_layout.freed and viewer[1] ~= old_layout and not closed)
+        eq(viewer.model, model); near(model.x, state.x); near(model.y, state.y); eq(model.z, state.z)
+        eq(viewer.dimen.w, width); eq(viewer.dimen.h, height)
+        eq(viewer.buttons.width, width); eq(viewer.canvas.dimen.h, height-50)
+        eq(viewer.ges_events.MapPan[1].range, viewer.canvas.dimen)
+        eq(viewer.ges_events.MapPanRelease[1].range, viewer.dimen)
+        assert(focused and viewer.buttons.key_events_enabled); eq(viewer.buttons.selected.x, 3)
+        viewer:onMapPanRelease(); near(model.x, state.x); near(model.y, state.y)
+    end
+    eq(browser_layouts, 2)
+    viewer:onSetRotationMode(0); eq(browser_layouts, 2)
+    key("MapBack"); assert(not focused and not viewer.buttons.key_events_enabled and not closed)
+    viewer:onSetDimensions(); assert(not focused and not viewer.buttons.key_events_enabled)
+    key("MapBack"); assert(closed)
+    model:close()
+    for name in pairs(stubs) do package.loaded[name] = original[name] end
+end)
+print(string.format("Passed %d core test groups; all plugin Lua files parse", total))

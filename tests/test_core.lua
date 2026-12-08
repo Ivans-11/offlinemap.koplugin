@@ -294,9 +294,11 @@ test("file opening restores independent per-map metadata without a plugin menu",
     plugin:openFile(a)
     viewer.model:zoom(1); viewer.model:pan(64, 32)
     local state_a = viewer.model:state()
-    assert(viewer.on_save(state_a)); viewer.model:close()
+    local favorite = {name="A", z=state_a.z, x=state_a.x, y=state_a.y}
+    assert(viewer.on_save(state_a, {favorite})); viewer.model:close()
     plugin:openFile(b)
     eq(viewer.model.z, 2) -- does not inherit A's zoom or position
+    eq(#viewer.favorites, 0)
     viewer.model:pan(-64, -32)
     local state_b = viewer.model:state()
     assert(viewer.on_save(state_b)); viewer.model:close()
@@ -304,6 +306,8 @@ test("file opening restores independent per-map metadata without a plugin menu",
         plugin:openFile(file)
         eq(viewer.model.z, state.z); near(viewer.model.x, state.x); near(viewer.model.y, state.y)
         eq(records[file].unrelated, "keep")
+        eq(#viewer.favorites, file == a and 1 or 0)
+        if file == a then eq(viewer.favorites[1].name, "A"); near(viewer.favorites[1].x, state.x) end
         viewer.model:close()
     end
     for name in pairs(stubs) do package.loaded[name] = original[name] end
@@ -333,10 +337,11 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         ["device"]=device, ["ui/event"]={new=function(_, name) return {name=name} end},
         ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end},
         ["ui/widget/buttontable"]=buttons, ["ffi/blitbuffer"]={}, ["ui/font"]={}, ["logger"]={},
+        ["ui/widget/container/framecontainer"]=widget:extend{getSize=function() return {w=50,h=100} end},
         ["apps/filemanager/filemanager"]={instance={reinit=function() browser_layouts=browser_layouts+1 end}},
     }
     for _, name in ipairs({"ui/widget/container/inputcontainer", "ui/widget/widget", "ui/geometry",
-        "ui/gesturerange", "ui/widget/textwidget", "ui/widget/verticalgroup", "ui/widget/infomessage"}) do
+        "ui/gesturerange", "ui/widget/textwidget", "ui/widget/verticalgroup", "ui/widget/overlapgroup", "ui/widget/infomessage"}) do
         stubs[name] = widget
     end
     local original = {}
@@ -349,6 +354,11 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))
     end
     local start = model:state()
+    local r = viewer.zoom_region
+    viewer:onMapDoubleTap(nil, {pos={x=r.x+5,y=r.y+5}}); eq(model.z, start.z)
+    viewer:onMapPan(nil, {start_pos={x=r.x+5,y=r.y+5},relative={x=-100,y=0}})
+    viewer:onMapPanRelease(); near(model.x, start.x)
+    viewer:onMapSwipe(nil, {pos={x=r.x+5,y=r.y+5},direction="west"}); near(model.x, start.x)
     local back = viewer.buttons.buttons[1][1]
     assert(not back.enabled_func())
     viewer:onMapPan(nil, {relative={x=40,y=20}})
@@ -371,6 +381,8 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         eq(model.history, history)
         eq(viewer.dimen.w, width); eq(viewer.dimen.h, height)
         eq(viewer.buttons.width, width); eq(viewer.canvas.dimen.h, height-50)
+        assert(viewer.zoom_region.x + viewer.zoom_region.w < width)
+        assert(viewer.zoom_region.y + viewer.zoom_region.h < viewer.canvas.dimen.h)
         eq(viewer.ges_events.MapPan[1].range, viewer.canvas.dimen)
         eq(viewer.ges_events.MapPanRelease[1].range, viewer.dimen)
         assert(focused and viewer.buttons.key_events_enabled); eq(viewer.buttons.selected.x, 3)

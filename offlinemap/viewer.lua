@@ -11,6 +11,8 @@ local TextWidget = require("ui/widget/textwidget")
 local Font = require("ui/font")
 local ButtonTable = require("ui/widget/buttontable")
 local VerticalGroup = require("ui/widget/verticalgroup")
+local OverlapGroup = require("ui/widget/overlapgroup")
+local FrameContainer = require("ui/widget/container/framecontainer")
 local InfoMessage = require("ui/widget/infomessage")
 local Geo = require("offlinemap/geo")
 local logger = require("logger")
@@ -46,10 +48,10 @@ function Viewer:init()
         buttons = { {
             { icon = "chevron.left", height = button_height, enabled_func = function() return #self.model.history > 0 end,
                 callback = function() self:onHistoryBack() end },
-            { text = "−", height = button_height, callback = function() self:onZoom(-1) end },
-            { text = "+", height = button_height, callback = function() self:onZoom(1) end },
             { icon = "appbar.search", height = button_height, enabled = self.model.provider.kind == "vector",
                 callback = function() require("offlinemap/search").show(self) end },
+            { icon = "star.empty", height = button_height,
+                callback = function() require("offlinemap/favorites").show(self) end },
             { icon = "info", height = button_height, callback = function() self:showInfo() end },
             { icon = "close", height = button_height, callback = function() self:onClose() end },
         } },
@@ -60,7 +62,31 @@ function Viewer:init()
         model = self.model,
         dimen = Geom:new{ x = 0, y = 0, w = width, h = height - self.buttons:getSize().h },
     }
-    self[1] = VerticalGroup:new{ align = "left", self.canvas, self.buttons }
+    local zoom_buttons = ButtonTable:new{
+        width = Device.screen:scaleBySize(48), show_parent = self, key_events_enabled = false,
+        buttons = {
+            { { text = "+", height = button_height, callback = function() self:onZoom(1) end } },
+            { { text = "−", height = button_height, callback = function() self:onZoom(-1) end } },
+        },
+    }
+    zoom_buttons:handleEvent(Event:new("Unfocus"))
+    self.zoom_controls = FrameContainer:new{
+        padding = 0, margin = 0, bordersize = Device.screen:scaleBySize(1),
+        background = BB.COLOR_WHITE, zoom_buttons,
+    }
+    local zoom_size = self.zoom_controls:getSize()
+    local margin = Device.screen:scaleBySize(10)
+    self.zoom_controls.overlap_offset = {
+        width - zoom_size.w - margin,
+        self.canvas.dimen.h - zoom_size.h - Device.screen:scaleBySize(38),
+    }
+    self.zoom_region = Geom:new{
+        x = self.zoom_controls.overlap_offset[1], y = self.zoom_controls.overlap_offset[2],
+        w = zoom_size.w, h = zoom_size.h,
+    }
+    self[1] = VerticalGroup:new{ align = "left",
+        OverlapGroup:new{ allow_mirroring = false, dimen = self.canvas.dimen,
+            self.canvas, self.zoom_controls }, self.buttons }
     local range = self.canvas.dimen
     self.ges_events = {
         MapSwipe = { GestureRange:new{ ges = "swipe", range = range } },
@@ -100,12 +126,18 @@ function Viewer:onZoom(delta)
     return true
 end
 function Viewer:onMapDoubleTap(_, ges)
+    if self:isZoomGesture(ges) then return true end
     local dimen = self.canvas.dimen
     if self.model:zoom(1, ges.pos.x - dimen.x - dimen.w / 2,
             ges.pos.y - dimen.y - dimen.h / 2) then
         self:refresh()
     end
     return true
+end
+function Viewer:isZoomGesture(ges)
+    local pos = ges.start_pos or ges.pos
+    local r = self.zoom_region
+    return pos and pos.x >= r.x and pos.x < r.x + r.w and pos.y >= r.y and pos.y < r.y + r.h
 end
 function Viewer:onMapMove(direction)
     self.model:pan(direction[1] * self.canvas.dimen.w * 0.65, direction[2] * self.canvas.dimen.h * 0.65)
@@ -129,6 +161,7 @@ function Viewer:onMapBack()
     return self:onClose()
 end
 function Viewer:onMapPan(_, ges)
+    if self:isZoomGesture(ges) then self.pan = nil; return true end
     self.pan = { x = ges.relative.x, y = ges.relative.y }
     return true
 end
@@ -142,6 +175,7 @@ function Viewer:onMapPanRelease()
 end
 function Viewer:onMapSwipe(_, ges)
     self.pan = nil
+    if self:isZoomGesture(ges) then return true end
     local directions = { east = { -1, 0 }, west = { 1, 0 }, north = { 0, 1 }, south = { 0, -1 },
         northeast = { -1, 1 }, northwest = { 1, 1 }, southeast = { -1, -1 }, southwest = { 1, -1 } }
     local d = directions[ges.direction]
@@ -187,13 +221,16 @@ function Viewer:onFlushSettings()
     if self.closed or not self.on_save then return end
     local state = self.model:state()
     local previous = self.saved_state
-    if previous and state.z == previous.z and state.x == previous.x and state.y == previous.y then return end
-    local ok, result = pcall(self.on_save, state)
+    if not self.favorites_dirty and previous and state.z == previous.z and state.x == previous.x and state.y == previous.y then return true end
+    local ok, result = pcall(self.on_save, state, self.favorites_dirty and self.favorites or nil)
     if ok and result ~= false then
         self.saved_state = state
+        self.favorites_dirty = false
+        return true
     else
         logger.warn("OfflineMap: cannot save position", result)
-        UIManager:show(InfoMessage:new{ text = _("Cannot save map position. Check that the metadata location is writable.") })
+        UIManager:show(InfoMessage:new{ text = _("Cannot save map settings. Check that the metadata location is writable.") })
+        return false
     end
 end
 function Viewer:onCloseWidget()

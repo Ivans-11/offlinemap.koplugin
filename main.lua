@@ -38,8 +38,10 @@ function OfflineMap:openFile(file)
         model = require("offlinemap/model").new(provider, Renderer.new(provider:info()), saved)
         viewer = require("offlinemap/viewer"):new{
             model = model,
-            on_save = function(state)
+            favorites = require("offlinemap/favorites").restore(doc_settings:readSetting("offlinemap_favorites"), provider.zooms),
+            on_save = function(state, favorites)
                 doc_settings:saveSetting("offlinemap_view", state)
+                if favorites then doc_settings:saveSetting("offlinemap_favorites", favorites) end
                 return doc_settings:flush() ~= nil
             end,
         }

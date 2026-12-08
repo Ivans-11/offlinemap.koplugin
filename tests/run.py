@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
             return varint(number * 8) + varint(value)
         return varint(number * 8 + 2) + varint(len(value)) + value
 
-    def named_layer(name, points, bad_index=False):
+    def named_layer(name, points, bad_index=False, names=("Town & Lake", "湖边镇")):
         layer = field(1, name.encode()) + field(5, 256) + field(15, 2)
         for x, y in points:
             tags = bytes([0, 9 if bad_index else 1, 1, 2])
@@ -57,13 +57,35 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
             layer += field(2, field(2, tags) + field(3, 1) + field(4, geometry))
         layer += field(3, b"name") + field(3, b"name:zh")
         # A numeric value before the strings must not shift the tag indices.
-        layer += field(4, field(5, 7)) + field(4, field(1, b"Town & Lake"))
-        layer += field(4, field(1, "湖边镇".encode()))
+        layer += field(4, field(5, 7)) + field(4, field(1, names[0].encode()))
+        layer += field(4, field(1, names[1].encode()))
         return field(3, layer)
 
     (out / "labels.pbf").write_bytes(named_layer("poi", [(128, 128), (1, 1)])
                                     + named_layer("place", [(128, 128), (128, 200)]))
     (out / "bad-labels.pbf").write_bytes(named_layer("place", [(128, 128)], bad_index=True))
+    for scheme in ("tms", "xyz"):
+        with sqlite3.connect(out / f"search-{scheme}.mbtiles") as db:
+            db.execute("CREATE TABLE metadata (name, value)")
+            db.executemany("INSERT INTO metadata VALUES (?, ?)", [("format", "pbf"), ("scheme", scheme)])
+            db.execute("CREATE TABLE tiles (zoom_level, tile_column, tile_row, tile_data)")
+            for z, x, y, data in [(3, 2, 2, named_layer("poi", [(128, 128)])),
+                                  (2, 1, 1, named_layer("place", [(64, 64)])),
+                                  (1, 0, 0, named_layer("place", [(161, 160)])), (3, 3, 2, b"broken")]:
+                db.execute("INSERT INTO tiles VALUES (?, ?, ?, ?)",
+                           (z, x, 2**z-1-y if scheme == "tms" else y, data))
+    (out / "cache" / "offlinemap").mkdir(parents=True)
+    with sqlite3.connect(out / "ranked.mbtiles") as db:
+        db.execute("CREATE TABLE metadata (name, value)")
+        db.executemany("INSERT INTO metadata VALUES (?, ?)", [("format", "pbf"), ("scheme", "xyz")])
+        db.execute("CREATE TABLE tiles (zoom_level, tile_column, tile_row, tile_data)")
+        points = [(f"Parkside {i}", i, 128) for i in range(60)]
+        # Exact matches arrive after 60 prefix matches; distance breaks ties.
+        points += [("Park", 230, 128), ("Park", 129, 128), ("South Park", 128, 128),
+                   ('A "quoted" place', 128, 129)]
+        for name, x, y in points:
+            db.execute("INSERT INTO tiles VALUES (8, ?, ?, ?)",
+                       (x, y, named_layer("poi", [(128, 128)], names=(name, "公园"))))
     for name in ["sparse", "vector", "empty", "broken"]:
         with sqlite3.connect(out / f"{name}.mbtiles") as db:
             db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")

@@ -156,7 +156,8 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     assert(svg:find("a2 2", 1, true)) -- points
     assert(Vector.toSVG("", 256):find("<svg", 1, true)) -- valid empty tile
     for _, broken in ipairs({data:sub(1, -2), "\26\255", readFixture("tile.gz"):sub(1, -2),
-        readFixture("oversized.gz")}) do
+        readFixture("oversized.gz"), readFixture("tile.gz"):sub(1, -5) .. "\0\0\0\0",
+        readFixture("tile.gz"):sub(1, -5) .. "\255\255\255\255"}) do
         assert(not pcall(Vector.toSVG, broken, 256))
     end
     local labeled = readFixture("labels.pbf")
@@ -166,6 +167,56 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     _, labels = Vector.toSVG(labeled, 256, "de", 10)
     eq(#labels, 2); eq(labels[1].text, "Town & Lake") -- local name fallback; POIs wait until z14
     assert(not pcall(Vector.toSVG, readFixture("bad-labels.pbf"), 256, "en", 14))
+end)
+test("search index reuse, invalidation, translations and ranking before limiting", function()
+    local original_util, original_storage, original_lfs = package.loaded.util, package.loaded.datastorage,
+        package.loaded["libs/libkoreader-lfs"]
+    local revision = 1
+    package.loaded.util = {makePath=function() end}
+    package.loaded.datastorage = {getDataDir=function() return dir end}
+    package.loaded["libs/libkoreader-lfs"] = {attributes=function()
+        return {size=1, modification=revision, change=revision}
+    end}
+    local center = {lon=0, lat=0}
+    local Index = require("offlinemap/searchindex")
+    local Search = require("offlinemap/search")
+    for _, scheme in ipairs({"tms", "xyz"}) do
+        local path = dir .. "/search-" .. scheme .. ".mbtiles"
+        local found = Search.find(path, "TOWN &", "zh", string.lower, center)
+        eq(#found.items, 1); eq(found.items[1].text, "湖边镇"); eq(found.items[1].z, 3)
+        eq(found.skipped, 1); assert(not found.limited)
+        local lon, lat = Geo.unproject(2.5, 2.5, 3)
+        near(found.items[1].lon, lon); near(found.items[1].lat, lat)
+        eq(#Search.find(path, "湖边", "en", string.lower, center).items, 1)
+        eq(#Search.find(path, ".*", "en", string.lower, center).items, 0) -- literal, not a pattern
+        eq(#Search.find(path, " ", "en", string.lower, center).items, 0)
+    end
+    assert(not pcall(Search.find, dir .. "/tms.mbtiles", "town", "en", string.lower, center))
+    local path = dir .. "/ranked.mbtiles"
+    local found = Search.find(path, "park", "en", string.lower, center)
+    eq(#found.items, 50); assert(found.limited)
+    eq(found.items[1].text, "Park"); eq(found.items[2].text, "Park")
+    assert(math.abs(found.items[1].lon) < math.abs(found.items[2].lon))
+    assert(found.items[3].text:find("^Parkside"))
+    -- Index hits do not read or decompress source tiles, even after language changes.
+    local eachTile = MBTiles.eachTile
+    MBTiles.eachTile = function() error("unexpected map scan") end
+    local cached = Index.open(path, string.lower); assert(cached.reused); cached:close()
+    eq(#Search.find(path, "公园", "en", string.lower, center).items, 50)
+    eq(Search.find(path, "quoted", "en", string.lower, center).items[1].text, 'A "quoted" place')
+    eq(#Search.find(path, '"', "en", string.lower, center).items, 1)
+    eq(#Search.find(path, "zz", "en", string.lower, center).items, 0)
+    -- A failed replacement must not turn into a reusable partial index.
+    revision = 2
+    assert(not pcall(Index.open, path, string.lower))
+    revision = 1
+    cached = Index.open(path, string.lower); assert(cached.reused); cached:close()
+    revision = 2
+    MBTiles.eachTile = eachTile
+    cached = Index.open(path, string.lower); assert(not cached.reused); cached:close()
+    cached = Index.open(path, string.lower); assert(cached.reused); cached:close()
+    package.loaded.util, package.loaded.datastorage, package.loaded["libs/libkoreader-lfs"] =
+        original_util, original_storage, original_lfs
 end)
 test("locale catalogs support extension and fall back to English", function()
     local locale

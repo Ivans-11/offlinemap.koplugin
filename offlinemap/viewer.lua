@@ -47,7 +47,8 @@ function Viewer:init()
             { text = "−", callback = function() self:onZoom(-1) end },
             { text = "+", callback = function() self:onZoom(1) end },
             { text = _("Start"), callback = function() self.model:reset(); self:refresh() end },
-            { text = _("Refresh"), callback = function() self:refresh(true) end },
+            { text = _("Search"), enabled = self.model.provider.kind == "vector",
+                callback = function() require("offlinemap/search").show(self) end },
             { text = _("Info"), callback = function() self:showInfo() end },
         } },
     }

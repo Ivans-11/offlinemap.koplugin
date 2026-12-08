@@ -27,15 +27,21 @@ local function unpackTile(data)
         Vector.zlib = ffi.loadlib("z", 1)
     end
     local z = Vector.zlib
-    local output = ffi.new("unsigned char[?]", MAX_BYTES + 1)
+    -- Gzip stores the uncompressed size in its trailer. Bound and verify it,
+    -- instead of allocating a 4 MiB buffer for every small tile.
+    assert(#data >= 18, "invalid gzip tile")
+    local a, b, c, d = data:byte(-4, -1)
+    local expected = a + b*256 + c*65536 + d*16777216
+    assert(expected <= MAX_BYTES, "oversized gzip tile")
+    local output = ffi.new("unsigned char[?]", expected + 1)
     local stream = ffi.new("offlinemap_zstream[1]")
     stream[0].next_in, stream[0].avail_in = ffi.cast("const unsigned char *", data), #data
-    stream[0].next_out, stream[0].avail_out = output, MAX_BYTES + 1
+    stream[0].next_out, stream[0].avail_out = output, expected + 1
     assert(z.inflateInit2_(stream, 31, z.zlibVersion(), ffi.sizeof(stream[0])) == 0, "gzip init failed")
     local result = z.inflate(stream, 4) -- Z_FINISH
     local length, remaining = tonumber(stream[0].total_out), stream[0].avail_in
     z.inflateEnd(stream)
-    assert(result == 1 and length <= MAX_BYTES and remaining == 0, "invalid or oversized gzip tile")
+    assert(result == 1 and length == expected and remaining == 0, "invalid or oversized gzip tile")
     return ffi.string(output, length)
 end
 
@@ -76,7 +82,7 @@ local function delta(r)
     return -(value + 1) / 2
 end
 
-local function geometry(data, kind, extent, size, budget)
+local function geometry(data, kind, extent, size, budget, points_only)
     local r, parts = reader(data), {}
     local x, y, vertices, open, start = 0, 0, 0, false, 1
     local anchor
@@ -118,7 +124,9 @@ local function geometry(data, kind, extent, size, budget)
                     if not anchor and px >= 0 and px < size and py >= 0 and py < size then
                         anchor = { x = px, y = py }
                     end
-                    parts[#parts + 1] = string.format("M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z", px - 2, py)
+                    if not points_only then
+                        parts[#parts + 1] = string.format("M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z", px - 2, py)
+                    end
                 else
                     parts[#parts + 1] = string.format("%s%.2f %.2f", op == 1 and "M" or "L", px, py)
                 end
@@ -170,12 +178,10 @@ local function style(name, kind)
     return 'fill="#e5e5e5"'
 end
 
-function Vector.toSVG(data, size, language, zoom)
+local function eachFeature(data, max_features, visit, names_only)
     data = unpackTile(data)
-    language = language or "en"
-    local tile, groups = reader(data), { {}, {}, {} }
-    local labels = {}
-    local budget = { points = 0, features = 0, properties = 0 }
+    local tile = reader(data)
+    local budget = { features = 0, properties = 0 }
     local layers = 0
     while tile.pos <= #data do
         local number, wire, value = field(tile)
@@ -195,7 +201,7 @@ function Vector.toSVG(data, size, language, zoom)
                 elseif n == 2 then
                     assert(w == 2, "invalid feature")
                     budget.features = budget.features + 1
-                    assert(budget.features <= MAX_FEATURES, "too many features")
+                    assert(budget.features <= max_features, "too many features")
                     features[#features + 1] = v
                 elseif n == 3 then assert(w == 2, "invalid key"); keys[#keys + 1] = v
                 elseif n == 4 then assert(w == 2, "invalid value"); values[#values + 1] = propertyValue(v)
@@ -203,6 +209,14 @@ function Vector.toSVG(data, size, language, zoom)
                 elseif n == 15 then assert(w == 0, "invalid version"); version = v end
             end
             assert(extent >= 1 and extent <= 65536 and (version == 1 or version == 2), "unsupported layer")
+            if names_only then
+                local has_names = false
+                for _, key in ipairs(keys) do
+                    if key == "name" or key:sub(1, 5) == "name:" then has_names = true; break end
+                end
+                -- Buildings and roads without name fields dominate many tiles.
+                if not has_names then features = {} end
+            end
             for _, feature in ipairs(features) do
                 local r, kind, commands, tags = reader(feature), 0, {}, {}
                 while r.pos <= #feature do
@@ -212,28 +226,35 @@ function Vector.toSVG(data, size, language, zoom)
                     elseif n == 4 then assert(w == 2, "invalid geometry"); commands[#commands + 1] = v end
                 end
                 assert(kind >= 0 and kind <= 3, "unsupported geometry")
-                if kind > 0 then
-                    local path, anchor = geometry(table.concat(commands), kind, extent, size, budget)
-                    if path ~= "" then
-                        local group = groups[4 - kind] -- areas, then lines, then points
-                        group[#group + 1] = '<path ' .. style(name, kind) .. ' d="' .. path .. '"/>'
-                    end
-                    local place = name == "place"
-                    local minzoom = place and 0 or (name == "poi" and 14 or 10)
-                    if anchor and (zoom or 0) >= minzoom then
-                        local text, rank = labelProperties(table.concat(tags), keys, values, language)
-                        if text then
-                            anchor.text, anchor.rank, anchor.place = text, rank, place
-                            anchor.order = #labels + 1
-                            labels[#labels + 1] = anchor
-                        end
-                    end
-                end
+                visit(name, extent, kind, table.concat(commands), table.concat(tags), keys, values)
             end
         end
     end
-    -- An empty protobuf tile is valid and represents an empty map area.
     assert(#data == 0 or layers > 0, "not an MVT tile")
+end
+
+function Vector.toSVG(data, size, language, zoom)
+    language = language or "en"
+    local groups, labels = { {}, {}, {} }, {}
+    local budget = { points = 0 }
+    eachFeature(data, MAX_FEATURES, function(name, extent, kind, commands, tags, keys, values)
+        if kind == 0 then return end
+        local path, anchor = geometry(commands, kind, extent, size, budget)
+        if path ~= "" then
+            local group = groups[4 - kind] -- areas, then lines, then points
+            group[#group + 1] = '<path ' .. style(name, kind) .. ' d="' .. path .. '"/>'
+        end
+        local place = name == "place"
+        local minzoom = place and 0 or (name == "poi" and 14 or 10)
+        if anchor and (zoom or 0) >= minzoom then
+            local text, rank = labelProperties(tags, keys, values, language)
+            if text then
+                anchor.text, anchor.rank, anchor.place = text, rank, place
+                anchor.order = #labels + 1
+                labels[#labels + 1] = anchor
+            end
+        end
+    end)
     local svg = string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">', size, size, size, size)
         .. '<rect width="100%" height="100%" fill="white"/><g fill-rule="evenodd" stroke-linejoin="round" stroke-linecap="round">'
         .. table.concat(groups[1]) .. table.concat(groups[2]) .. table.concat(groups[3]) .. '</g></svg>'
@@ -246,5 +267,30 @@ function Vector.toSVG(data, size, language, zoom)
     -- Bound text shaping work even for very dense point layers.
     for i = #labels, 65, -1 do labels[i] = nil end
     return svg, labels
+end
+-- Extract point names once for the search index, without rendering geometry.
+function Vector.places(data)
+    local places, budget = {}, { points = 0 }
+    eachFeature(data, 65536, function(layer, extent, kind, commands, tags, keys, values)
+        if kind ~= 1 then return end
+        local r, names, first = reader(tags), {}, nil
+        while r.pos <= #tags do
+            local key, index = keys[varint(r) + 1], varint(r) + 1
+            assert(key and values[index] ~= nil, "invalid feature tags")
+            local value = values[index]
+            if (key == "name" or key:sub(1, 5) == "name:") and type(value) == "string" and value ~= "" then
+                names[key == "name" and "" or key:sub(6)] = value
+                first = first or value
+            end
+        end
+        if not first then return end
+        local _, anchor = geometry(commands, kind, extent, 1, budget, true)
+        if anchor then
+            anchor.text, anchor.names = names[""] or names.en or first, names
+            anchor.precision = 1 / extent
+            places[#places + 1] = anchor
+        end
+    end, true)
+    return places
 end
 return Vector

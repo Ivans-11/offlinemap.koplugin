@@ -94,6 +94,27 @@ function MBTiles:getTile(z, x, y)
     return data
 end
 
+-- Visit detailed tiles first; returning false stops the scan. BLOBs are copied
+-- before invoking the callback, just like getTile().
+function MBTiles:eachTile(visit)
+    local stmt = self.db:prepare([[SELECT tile_column, tile_row, substr(tile_data,1,4194305)
+        FROM tiles WHERE zoom_level=?]])
+    local ok, err = pcall(function()
+        for i = #self.zooms, 1, -1 do
+            local z = self.zooms[i]
+            stmt:reset():bind(z)
+            for row in stmt:rows() do
+                local x, y, blob = tonumber(row[1]), tonumber(row[2]), row[3]
+                assert(x and y and x >= 0 and y >= 0 and x < 2 ^ z and y < 2 ^ z, _("Invalid tile coordinates."))
+                if self.scheme == "tms" then y = Geo.tmsRow(y, z) end
+                if visit(z, x, y, blob and ffi.string(blob[1], blob[2]) or "") == false then return end
+            end
+        end
+    end)
+    stmt:close()
+    if not ok then error(err, 0) end
+end
+
 function MBTiles:close()
     if self.db then self.db:close(); self.db = nil end
 end

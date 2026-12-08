@@ -1,10 +1,15 @@
 -- Bounded MVT decoder and a basic grayscale style. KOReader renders the SVG.
 -- No external styles, fonts or native map engine are required.
+local _ = require("offlinemap/i18n")
 local Vector = {}
 local MAX_BYTES, MAX_FEATURES, MAX_POINTS = 4 * 1024 * 1024, 4000, 30000
 
+local function check(condition, message, ...)
+    if not condition then error(_.format(message, ...), 0) end
+end
+
 local function unpackTile(data)
-    assert(#data <= MAX_BYTES, "tile too large")
+    check(#data <= MAX_BYTES, "Tile exceeds the 4 MiB limit.")
     if data:sub(1, 2) ~= "\31\139" then return data end
     local ffi = require("ffi")
     -- KOReader's ffi/zlib wrapper only exposes zlib streams, not gzip.
@@ -29,19 +34,19 @@ local function unpackTile(data)
     local z = Vector.zlib
     -- Gzip stores the uncompressed size in its trailer. Bound and verify it,
     -- instead of allocating a 4 MiB buffer for every small tile.
-    assert(#data >= 18, "invalid gzip tile")
+    check(#data >= 18, "Invalid gzip header or trailer.")
     local a, b, c, d = data:byte(-4, -1)
     local expected = a + b*256 + c*65536 + d*16777216
-    assert(expected <= MAX_BYTES, "oversized gzip tile")
+    check(expected <= MAX_BYTES, "Decompressed tile exceeds the 4 MiB limit.")
     local output = ffi.new("unsigned char[?]", expected + 1)
     local stream = ffi.new("offlinemap_zstream[1]")
     stream[0].next_in, stream[0].avail_in = ffi.cast("const unsigned char *", data), #data
     stream[0].next_out, stream[0].avail_out = output, expected + 1
-    assert(z.inflateInit2_(stream, 31, z.zlibVersion(), ffi.sizeof(stream[0])) == 0, "gzip init failed")
+    check(z.inflateInit2_(stream, 31, z.zlibVersion(), ffi.sizeof(stream[0])) == 0, "Cannot initialize gzip decompression.")
     local result = z.inflate(stream, 4) -- Z_FINISH
     local length, remaining = tonumber(stream[0].total_out), stream[0].avail_in
     z.inflateEnd(stream)
-    assert(result == 1 and length == expected and remaining == 0, "invalid or oversized gzip tile")
+    check(result == 1 and length == expected and remaining == 0, "Gzip decompression failed: corrupt, incomplete or unsupported stream.")
     return ffi.string(output, length)
 end
 
@@ -52,32 +57,32 @@ local function varint(r)
     local value, factor = 0, 1
     for i = 1, 10 do
         local b = r.data:byte(r.pos)
-        assert(b and (i < 10 or b <= 1), "invalid varint")
+        check(b and (i < 10 or b <= 1), "Invalid or incomplete PBF integer.")
         r.pos = r.pos + 1
         value = value + (b % 128) * factor
         if b < 128 then return value end
         factor = factor * 128
     end
-    error("invalid varint")
+    error(_("Invalid or incomplete PBF integer."), 0)
 end
 local function field(r)
     local tag = varint(r)
     local number, wire = math.floor(tag / 8), tag % 8
-    assert(number > 0 and number < 2 ^ 29, "invalid field")
+    check(number > 0 and number < 2 ^ 29, "Invalid PBF field number.")
     if wire == 0 then return number, wire, varint(r) end
     local length
     if wire == 2 then length = varint(r)
     elseif wire == 1 then length = 8
     elseif wire == 5 then length = 4
-    else error("unsupported wire type") end
-    assert(length <= #r.data - r.pos + 1, "truncated field")
+    else error(_("Unsupported PBF wire type."), 0) end
+    check(length <= #r.data - r.pos + 1, "Incomplete PBF field data.")
     local value = r.data:sub(r.pos, r.pos + length - 1)
     r.pos = r.pos + length
     return number, wire, value
 end
 local function delta(r)
     local value = varint(r)
-    assert(value <= 4294967295, "invalid coordinate")
+    check(value <= 4294967295, "Invalid geometry coordinate encoding.")
     if value % 2 == 0 then return value / 2 end
     return -(value + 1) / 2
 end
@@ -88,14 +93,15 @@ local function geometry(data, kind, extent, size, budget, points_only)
     local anchor
     local scale = size / extent
     local function finish()
-        assert(not open or (kind == 2 and vertices >= 2), "unfinished geometry")
+        check(not open or (kind == 2 and vertices >= 2), "Incomplete line or polygon geometry.")
     end
     while r.pos <= #data do
         local command = varint(r)
         local op, count = command % 8, math.floor(command / 8)
-        assert((count > 0 or op == 7) and count <= MAX_POINTS, "invalid command count")
+        check(count > 0 or op == 7, "Invalid geometry command count.")
+        check(count <= MAX_POINTS, "Tile exceeds the 30,000 vertex limit.")
         if op == 7 then
-            assert(kind == 3, "invalid ring")
+            check(kind == 3, "Polygon closing command used on non-polygon geometry.")
             -- Legacy MVT producers repeat ClosePath or give it a zero count.
             -- Degenerate rings can arise after quantization; drop only that ring.
             if open then
@@ -104,20 +110,20 @@ local function geometry(data, kind, extent, size, budget, points_only)
             end
             open = false
         else
-            assert(op == 1 or op == 2, "invalid command")
+            check(op == 1 or op == 2, "Unknown geometry command.")
             if op == 1 then
                 finish()
-                assert(kind == 1 or count == 1, "invalid MoveTo")
+                check(kind == 1 or count == 1, "Invalid geometry start command.")
                 vertices, open = 0, kind ~= 1
                 start = #parts + 1
             else
-                assert(kind ~= 1 and open, "LineTo without MoveTo")
+                check(kind ~= 1 and open, "Line command without a valid starting point.")
             end
             budget.points = budget.points + count
-            assert(budget.points <= MAX_POINTS, "too many vertices")
+            check(budget.points <= MAX_POINTS, "Tile exceeds the 30,000 vertex limit.")
             for i = 1, count do
                 x, y = x + delta(r), y + delta(r)
-                assert(math.abs(x) <= extent * 16 and math.abs(y) <= extent * 16, "coordinate out of range")
+                check(math.abs(x) <= extent * 16 and math.abs(y) <= extent * 16, "Geometry coordinates exceed the supported tile buffer.")
                 vertices = vertices + 1
                 local px, py = x * scale, y * scale
                 if kind == 1 then
@@ -153,7 +159,7 @@ local function labelProperties(tags, keys, values, language)
     local r, props = reader(tags), {}
     while r.pos <= #tags do
         local key, index = keys[varint(r) + 1], varint(r) + 1
-        assert(key and values[index] ~= nil, "invalid feature tags")
+        check(key and values[index] ~= nil, "Invalid feature attribute reference.")
         if key == "name" or key == "name:en" or key == "name:" .. language or key == "rank" then
             props[key] = values[index]
         end
@@ -186,29 +192,30 @@ local function eachFeature(data, max_features, visit, names_only)
     while tile.pos <= #data do
         local number, wire, value = field(tile)
         if number == 3 then
-            assert(wire == 2, "invalid layer")
+            check(wire == 2, "Invalid MVT layer encoding.")
             layers = layers + 1
-            assert(layers <= 64, "too many layers")
+            check(layers <= 64, "Tile exceeds the 64 layer limit.")
             local layer, features, keys, values = reader(value), {}, {}, {}
             local name, extent, version = "", 4096, 1
             while layer.pos <= #layer.data do
                 local n, w, v = field(layer)
                 if n == 3 or n == 4 then
                     budget.properties = budget.properties + 1
-                    assert(budget.properties <= 65536, "too many properties")
+                    check(budget.properties <= 65536, "Tile exceeds the 65,536 attribute entry limit.")
                 end
-                if n == 1 then assert(w == 2, "invalid layer name"); name = v:lower()
+                if n == 1 then check(w == 2, "Invalid layer name encoding."); name = v:lower()
                 elseif n == 2 then
-                    assert(w == 2, "invalid feature")
+                    check(w == 2, "Invalid feature encoding.")
                     budget.features = budget.features + 1
-                    assert(budget.features <= max_features, "too many features")
+                    check(budget.features <= max_features, "Tile exceeds the feature limit (%d).", max_features)
                     features[#features + 1] = v
-                elseif n == 3 then assert(w == 2, "invalid key"); keys[#keys + 1] = v
-                elseif n == 4 then assert(w == 2, "invalid value"); values[#values + 1] = propertyValue(v)
-                elseif n == 5 then assert(w == 0, "invalid extent"); extent = v
-                elseif n == 15 then assert(w == 0, "invalid version"); version = v end
+                elseif n == 3 then check(w == 2, "Invalid attribute key encoding."); keys[#keys + 1] = v
+                elseif n == 4 then check(w == 2, "Invalid attribute value encoding."); values[#values + 1] = propertyValue(v)
+                elseif n == 5 then check(w == 0, "Invalid layer extent encoding."); extent = v
+                elseif n == 15 then check(w == 0, "Invalid layer version encoding."); version = v end
             end
-            assert(extent >= 1 and extent <= 65536 and (version == 1 or version == 2), "unsupported layer")
+            check(extent >= 1 and extent <= 65536, "Layer coordinate extent is outside the supported range (1–65,536).")
+            check(version == 1 or version == 2, "Unsupported MVT layer version (only 1 and 2 are supported).")
             if names_only then
                 local has_names = false
                 for _, key in ipairs(keys) do
@@ -221,16 +228,16 @@ local function eachFeature(data, max_features, visit, names_only)
                 local r, kind, commands, tags = reader(feature), 0, {}, {}
                 while r.pos <= #feature do
                     local n, w, v = field(r)
-                    if n == 2 then assert(w == 2, "invalid tags"); tags[#tags + 1] = v
-                    elseif n == 3 then assert(w == 0, "invalid type"); kind = v
-                    elseif n == 4 then assert(w == 2, "invalid geometry"); commands[#commands + 1] = v end
+                    if n == 2 then check(w == 2, "Invalid feature attribute encoding."); tags[#tags + 1] = v
+                    elseif n == 3 then check(w == 0, "Invalid geometry type encoding."); kind = v
+                    elseif n == 4 then check(w == 2, "Invalid geometry data encoding."); commands[#commands + 1] = v end
                 end
-                assert(kind >= 0 and kind <= 3, "unsupported geometry")
+                check(kind >= 0 and kind <= 3, "Unsupported geometry type.")
                 visit(name, extent, kind, table.concat(commands), table.concat(tags), keys, values)
             end
         end
     end
-    assert(#data == 0 or layers > 0, "not an MVT tile")
+    check(#data == 0 or layers > 0, "Data contains no MVT layers.")
 end
 
 function Vector.toSVG(data, size, language, zoom)
@@ -258,7 +265,7 @@ function Vector.toSVG(data, size, language, zoom)
     local svg = string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">', size, size, size, size)
         .. '<rect width="100%" height="100%" fill="white"/><g fill-rule="evenodd" stroke-linejoin="round" stroke-linecap="round">'
         .. table.concat(groups[1]) .. table.concat(groups[2]) .. table.concat(groups[3]) .. '</g></svg>'
-    assert(#svg <= MAX_BYTES, "rendering too complex")
+    check(#svg <= MAX_BYTES, "Rendered tile exceeds the 4 MiB SVG limit.")
     table.sort(labels, function(a, b)
         if a.place ~= b.place then return a.place end
         if a.rank ~= b.rank then return a.rank < b.rank end
@@ -276,7 +283,7 @@ function Vector.places(data)
         local r, names, first = reader(tags), {}, nil
         while r.pos <= #tags do
             local key, index = keys[varint(r) + 1], varint(r) + 1
-            assert(key and values[index] ~= nil, "invalid feature tags")
+            check(key and values[index] ~= nil, "Invalid feature attribute reference.")
             local value = values[index]
             if (key == "name" or key:sub(1, 5) == "name:") and type(value) == "string" and value ~= "" then
                 names[key == "name" and "" or key:sub(6)] = value

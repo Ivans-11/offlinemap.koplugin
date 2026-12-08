@@ -86,20 +86,17 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
         for name, x, y in points:
             db.execute("INSERT INTO tiles VALUES (8, ?, ?, ?)",
                        (x, y, named_layer("poi", [(128, 128)], names=(name, "公园"))))
-    for name in ["sparse", "vector", "empty", "broken"]:
+    for name in ["sparse", "empty", "broken"]:
         with sqlite3.connect(out / f"{name}.mbtiles") as db:
             db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
             db.execute("CREATE TABLE tiles (zoom_level, tile_column, tile_row, tile_data, PRIMARY KEY(zoom_level,tile_column,tile_row))")
             if name == "broken":
                 db.execute("DROP TABLE tiles")
                 continue
-            fmt = "pbf" if name == "vector" else "png"
-            db.execute("INSERT INTO metadata VALUES ('format', ?)", (fmt,))
+            db.execute("INSERT INTO metadata VALUES ('format', 'png')")
             if name == "sparse":
                 db.executemany("INSERT INTO metadata VALUES (?, ?)", [("center", "NaN,0,2"), ("bounds", "broken")])
-            if name != "empty":
-                levels = (2, 4) if name == "sparse" else (2,)
-                for z in levels:
+                for z in (2, 4):
                     db.execute("INSERT INTO tiles VALUES (?,1,2,?)", (z, b"\x00\x01\xff\x00"))
     (out / "invalid.mbtiles").write_bytes(b"not a sqlite database")
     sources = [root / "main.lua", root / "_meta.lua", *sorted((root / "offlinemap").rglob("*.lua"))]

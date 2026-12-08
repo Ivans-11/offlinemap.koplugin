@@ -99,7 +99,7 @@ function Renderer:render(data, size, zoom)
     if self.vector then
         local converted, svg, names = pcall(require("offlinemap/vector").toSVG, data, size,
             _.locale():match("^[^_]+"), zoom)
-        if not converted then return nil, _("Invalid or too complex vector tile.") end
+        if not converted then return nil, _.format("Vector tile decoding failed: %s", tostring(svg)) end
         data, labels = svg, names
     else
         local w, h = Renderer.dimensions(data)

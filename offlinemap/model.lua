@@ -22,11 +22,12 @@ end
 function Model:reset()
     local start = self.provider.start
     self.z, self.x, self.y = start.z, Geo.normalize(start.x, start.y, start.z)
-    self.history = {}
+    self.history, self.future = {}, {}
 end
 function Model:setView(z, x, y)
     x, y = Geo.normalize(x, y, z)
     if z == self.z and x == self.x and y == self.y then return false end
+    self.future = {}
     local history = self.history
     history[#history + 1] = self:state()
     if #history > 50 then table.remove(history, 1) end
@@ -36,7 +37,15 @@ end
 function Model:back()
     local previous = table.remove(self.history)
     if not previous then return false end
+    self.future[#self.future + 1] = self:state()
     self.z, self.x, self.y = previous.z, previous.x, previous.y
+    return true
+end
+function Model:forward()
+    local next_view = table.remove(self.future)
+    if not next_view then return false end
+    self.history[#self.history + 1] = self:state()
+    self.z, self.x, self.y = next_view.z, next_view.x, next_view.y
     return true
 end
 function Model:pan(dx, dy)

@@ -70,8 +70,8 @@ test("TMS, XYZ, PNG, JPEG and normalized tiles views", function()
         map:close()
     end
 end)
-test("unsupported formats and invalid databases", function()
-    local map = MBTiles.open(dir .. "/vector.mbtiles")
+test("vector format recognition and invalid databases", function()
+    local map = MBTiles.open(dir .. "/search-tms.mbtiles")
     eq(map.kind, "vector"); assert(Renderer.supports(map:info())); map:close()
     for _, name in ipairs({"empty", "broken", "invalid"}) do
         assert(not pcall(MBTiles.open, dir .. "/" .. name .. ".mbtiles"))
@@ -96,15 +96,28 @@ test("view history restores movements, zooms and jumps without recording no-ops"
     model:pan(128, 64); states[2] = model:state()
     model:zoom(-1); states[3] = model:state()
     model:setView(4, 9, 7)
+    local last = model:state()
     for i = #states, 1, -1 do
         assert(model:back())
         eq(model.z, states[i].z); eq(model.x, states[i].x); eq(model.y, states[i].y)
     end
     assert(not model:back())
+    model:pan(0, 0); assert(not model:zoom(1)) -- no-ops preserve forward history
+    for _, state in ipairs({states[2], states[3], last}) do
+        assert(model:forward())
+        eq(model.z, state.z); eq(model.x, state.x); eq(model.y, state.y)
+    end
+    assert(not model:forward())
+    for i = 1, 3 do assert(model:back()) end
+    model:pan(1, 0); assert(not model:forward()) -- a new view discards the old branch
+    assert(model:back())
     for i = 1, 60 do model:pan(1, 0) end
     eq(#model.history, 50)
     for i = 1, 50 do assert(model:back()) end
     near(model.x, 6 + 10/256); assert(not model:back())
+    for i = 1, 50 do assert(model:forward()) end
+    near(model.x, 6 + 60/256); assert(not model:forward()); eq(#model.history, 50)
+    assert(model:back()); model:reset(); assert(not model:back()); assert(not model:forward())
     model:close()
 end)
 test("tile cache avoids repeated reads and frees images on eviction and close", function()
@@ -173,9 +186,8 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     assert(svg:find("M-20.00 128.00 L276.00 128.00", 1, true)) -- tile buffer is clipped by SVG viewport
     assert(svg:find("a2 2", 1, true)) -- points
     assert(Vector.toSVG("", 256):find("<svg", 1, true)) -- valid empty tile
-    for _, broken in ipairs({data:sub(1, -2), "\26\255", readFixture("tile.gz"):sub(1, -2),
-        readFixture("oversized.gz"), readFixture("tile.gz"):sub(1, -5) .. "\0\0\0\0",
-        readFixture("tile.gz"):sub(1, -5) .. "\255\255\255\255"}) do
+    for _, broken in ipairs({data:sub(1, -2), readFixture("tile.gz"):sub(1, -2),
+        readFixture("tile.gz"):sub(1, -5) .. "\0\0\0\0"}) do
         assert(not pcall(Vector.toSVG, broken, 256))
     end
     local labeled = readFixture("labels.pbf")
@@ -185,6 +197,23 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     _, labels = Vector.toSVG(labeled, 256, "de", 10)
     eq(#labels, 2); eq(labels[1].text, "Town & Lake") -- local name fallback; POIs wait until z14
     assert(not pcall(Vector.toSVG, readFixture("bad-labels.pbf"), 256, "en", 14))
+    -- Exercise actual decoder failures through the renderer, including localization.
+    local renderer = setmetatable({vector=true}, Renderer)
+    local too_many_features = "\26\194\62" .. string.rep("\18\0", 4001)
+    for _, case in ipairs({
+        {"\26\255", "Invalid or incomplete PBF integer."},
+        {"\26\2\120\3", "Unsupported MVT layer version (only 1 and 2 are supported)."},
+        {readFixture("oversized.gz"), "Decompressed tile exceeds the 4 MiB limit."},
+        {too_many_features, "Tile exceeds the feature limit (4000)."},
+    }) do
+        local image, err = renderer:render(case[1], 256)
+        eq(image, nil); eq(err, "Vector tile decoding failed: " .. case[2])
+    end
+    local settings = G_reader_settings
+    G_reader_settings = {readSetting=function() return "zh_CN" end}
+    local _, err = renderer:render(too_many_features, 256)
+    eq(err, "矢量瓦片解码失败：瓦片地图要素超过 4000 个限制。")
+    G_reader_settings = settings
 end)
 test("search index reuse, invalidation, translations and ranking before limiting", function()
     local original_util, original_storage, original_lfs = package.loaded.util, package.loaded.datastorage,
@@ -205,12 +234,13 @@ test("search index reuse, invalidation, translations and ranking before limiting
         eq(found.skipped, 1); assert(not found.limited)
         local lon, lat = Geo.unproject(2.5, 2.5, 3)
         near(found.items[1].lon, lon); near(found.items[1].lat, lat)
-        eq(#Search.find(path, "湖边", "en", string.lower, center).items, 1)
-        eq(#Search.find(path, ".*", "en", string.lower, center).items, 0) -- literal, not a pattern
-        eq(#Search.find(path, " ", "en", string.lower, center).items, 0)
     end
+    local path = dir .. "/search-tms.mbtiles"
+    eq(#Search.find(path, "湖边", "en", string.lower, center).items, 1)
+    eq(#Search.find(path, ".*", "en", string.lower, center).items, 0) -- literal, not a pattern
+    eq(#Search.find(path, " ", "en", string.lower, center).items, 0)
     assert(not pcall(Search.find, dir .. "/tms.mbtiles", "town", "en", string.lower, center))
-    local path = dir .. "/ranked.mbtiles"
+    path = dir .. "/ranked.mbtiles"
     local found = Search.find(path, "park", "en", string.lower, center)
     eq(#found.items, 50); assert(found.limited)
     eq(found.items[1].text, "Park"); eq(found.items[2].text, "Park")
@@ -360,11 +390,14 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     viewer:onMapPanRelease(); near(model.x, start.x)
     viewer:onMapSwipe(nil, {pos={x=r.x+5,y=r.y+5},direction="west"}); near(model.x, start.x)
     local back = viewer.buttons.buttons[1][1]
-    assert(not back.enabled_func())
+    local forward = viewer.buttons.buttons[1][2]
+    assert(not back.enabled_func() and not forward.enabled_func())
     viewer:onMapPan(nil, {relative={x=40,y=20}})
     viewer:onMapPanRelease(); assert(back.enabled_func())
     back.callback(); near(model.x, start.x); near(model.y, start.y)
     assert(not back.enabled_func())
+    assert(forward.enabled_func()); forward.callback(); near(model.x, start.x - 40/256)
+    assert(not forward.enabled_func()); back.callback()
     key("MapRight"); assert(model.x > start.x)
     key("MapLeft"); near(model.x, start.x)
     key("MapDown"); assert(model.y > start.y)
@@ -373,12 +406,14 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     key("ZoomOut"); eq(model.z, start.z)
     key("MapControls"); assert(focused and viewer.buttons.key_events_enabled)
     for _, mode in ipairs({1, 0}) do
-        local old_layout, state, history = viewer[1], model:state(), model.history
+        model:pan(64, 0); model:back() -- rotation must preserve an available forward step
+        local old_layout, state, history, future = viewer[1], model:state(), model.history, model.future
         viewer.pan = {x=100,y=50} -- discard a drag begun in the old orientation
         viewer:onSetRotationMode(mode)
         assert(old_layout.freed and viewer[1] ~= old_layout and not closed)
         eq(viewer.model, model); near(model.x, state.x); near(model.y, state.y); eq(model.z, state.z)
         eq(model.history, history)
+        eq(model.future, future); assert(viewer.buttons.buttons[1][2].enabled_func())
         eq(viewer.dimen.w, width); eq(viewer.dimen.h, height)
         eq(viewer.buttons.width, width); eq(viewer.canvas.dimen.h, height-50)
         assert(viewer.zoom_region.x + viewer.zoom_region.w < width)

@@ -48,6 +48,8 @@ function Viewer:init()
         buttons = { {
             { icon = "chevron.left", height = button_height, enabled_func = function() return #self.model.history > 0 end,
                 callback = function() self:onHistoryBack() end },
+            { icon = "chevron.right", height = button_height, enabled_func = function() return #self.model.future > 0 end,
+                callback = function() self:onHistoryForward() end },
             { icon = "appbar.search", height = button_height, enabled = self.model.provider.kind == "vector",
                 callback = function() require("offlinemap/search").show(self) end },
             { icon = "star.empty", height = button_height,
@@ -119,6 +121,11 @@ function Viewer:onShow() self:refresh(true); return true end
 function Viewer:onHistoryBack()
     self.pan = nil
     if self.model:back() then self:refresh() end
+    return true
+end
+function Viewer:onHistoryForward()
+    self.pan = nil
+    if self.model:forward() then self:refresh() end
     return true
 end
 function Viewer:onZoom(delta)

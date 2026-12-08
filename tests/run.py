@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Run focused plugin tests using temporary MBTiles fixtures."""
 import argparse
+import gzip
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
@@ -24,6 +26,17 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
     create(out / "tms.mbtiles")
     create(out / "xyz.mbtiles", scheme="xyz", image_format="JPEG")
     create(out / "normalized.mbtiles", normalized=True)
+    for name, mode, lossless in [("lossy", "RGB", False), ("lossless", "RGB", True), ("alpha", "RGBA", False)]:
+        Image.new(mode, (256, 256), (64, 128, 192, 128) if mode == "RGBA" else (64, 128, 192)).save(
+            out / f"{name}.webp", lossless=lossless)
+    # MVT: water polygon with a hole, a buffered road, and two point features.
+    vector = bytes.fromhex(
+        "1a2f78020a05776174657212211803221d0928281ab0030000b003af03000f0978b7021a00c001c0010000bf010f288002"
+        "1a2378020a0e7472616e73706f72746174696f6e120c18022208092780020ad00400288002"
+        "1a1878020a03706f69120c1801220809505009e002e002288002")
+    (out / "tile.pbf").write_bytes(vector)
+    (out / "tile.gz").write_bytes(gzip.compress(vector))
+    (out / "oversized.gz").write_bytes(gzip.compress(b"x" * (4 * 1024 * 1024 + 1)))
     for name in ["sparse", "vector", "empty", "broken"]:
         with sqlite3.connect(out / f"{name}.mbtiles") as db:
             db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")

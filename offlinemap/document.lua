@@ -2,7 +2,7 @@
 -- Interactive viewing remains handled by the auxiliary provider's openFile.
 local MBTiles = require("offlinemap/mbtiles")
 local Model = require("offlinemap/model")
-local Raster = require("offlinemap/raster")
+local Renderer = require("offlinemap/renderer")
 local Document = {}
 Document.__index = Document
 
@@ -19,11 +19,11 @@ function Document:getPageCount()
 end
 
 function Document:getCoverPageImage()
-    if not Raster.supports(self.map:info()) then return nil end
+    if not Renderer.supports(self.map:info()) then return nil end
     local cover
     local ok, drawn = pcall(function()
         local BB = require("ffi/blitbuffer")
-        self.model = self.model or Model.new(self.map, Raster.new())
+        self.model = self.model or Model.new(self.map, Renderer.new(self.map:info()))
         self.model:reset() -- Always use the initial view, never saved browsing state.
         cover = BB.new(512, 512, BB.TYPE_BB8)
         return self.model:paintTo(cover, 0, 0, 512, 512)

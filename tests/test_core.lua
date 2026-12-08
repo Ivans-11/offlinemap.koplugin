@@ -5,8 +5,7 @@ for i = 3, #arg do assert(loadfile(arg[i])) end -- parse every shipped Lua file
 package.path = base .. "/?.lua;" .. base .. "/thirdparty/?.lua;" .. package.path
 -- The device supplies ffi.loadlib; host tests use the system SQLite library.
 require("ffi").loadlib = function(name)
-    assert(name == "sqlite3")
-    return require("ffi").load("libsqlite3.so.0")
+    return require("ffi").load(assert(({sqlite3="libsqlite3.so.0", z="libz.so.1"})[name]))
 end
 local total = 0
 local function test(name, fn)
@@ -19,8 +18,12 @@ local function near(a, b) assert(math.abs(a - b) < 1e-6) end
 local Geo = require("offlinemap/geo")
 local MBTiles = require("offlinemap/mbtiles")
 local Model = require("offlinemap/model")
-local Raster = require("offlinemap/raster")
+local Renderer = require("offlinemap/renderer")
 local I18n = require("offlinemap/i18n")
+local function readFixture(name)
+    local f = assert(io.open(dir .. "/" .. name, "rb"))
+    local data = f:read("*a"); f:close(); return data
+end
 local function tileData(name)
     local map = MBTiles.open(dir .. "/" .. name .. ".mbtiles")
     local data = map:getTile(2, 1, 0)
@@ -69,7 +72,7 @@ test("TMS, XYZ, PNG, JPEG and normalized tiles views", function()
 end)
 test("unsupported formats and invalid databases", function()
     local map = MBTiles.open(dir .. "/vector.mbtiles")
-    eq(map.kind, "vector"); assert(not Raster.supports(map:info())); map:close()
+    eq(map.kind, "vector"); assert(Renderer.supports(map:info())); map:close()
     for _, name in ipairs({"empty", "broken", "invalid"}) do
         assert(not pcall(MBTiles.open, dir .. "/" .. name .. ".mbtiles"))
     end
@@ -105,13 +108,19 @@ test("tile cache avoids repeated reads and frees images on eviction and close", 
     model:close(); model:close(); eq(freed, 33)
 end)
 test("raster dimensions are validated and conversion failures release images", function()
+    for _, name in ipairs({"lossy", "lossless", "alpha"}) do
+        local data = readFixture(name .. ".webp")
+        local w, h = Renderer.dimensions(data)
+        eq(w, 256); eq(h, 256)
+        assert(not Renderer.dimensions(data:sub(1, 25)))
+    end
     for _, name in ipairs({"tms", "xyz"}) do
         local data = tileData(name)
-        local w, h = Raster.dimensions(data)
+        local w, h = Renderer.dimensions(data)
         eq(w, 256); eq(h, 256)
-        assert(not Raster.dimensions(data:sub(1,12)))
+        assert(not Renderer.dimensions(data:sub(1,12)))
     end
-    assert(not Raster.dimensions("not an image"))
+    assert(not Renderer.dimensions("not an image"))
     local old_render, old_bb = package.loaded["ui/renderimage"], package.loaded["ffi/blitbuffer"]
     local freed_original, freed_scaled = 0, 0
     local original = {free=function() freed_original=freed_original+1 end}
@@ -122,7 +131,7 @@ test("raster dimensions are validated and conversion failures release images", f
         scaleBlitBuffer=function() return result end,
     }
     package.loaded["ffi/blitbuffer"] = {new=function() error("allocation failed") end}
-    local renderer = Raster.new()
+    local renderer = Renderer.new()
     local png = tileData("tms")
     local image, err = renderer:render(png,256)
     eq(image, nil); assert(err); eq(freed_original, 1)
@@ -130,6 +139,21 @@ test("raster dimensions are validated and conversion failures release images", f
     image, err = renderer:render(png,256)
     eq(image, nil); assert(err); eq(freed_original, 2); eq(freed_scaled, 1)
     package.loaded["ui/renderimage"], package.loaded["ffi/blitbuffer"] = old_render, old_bb
+end)
+test("MVT raw/gzip geometry and bounded decoding", function()
+    local Vector = require("offlinemap/vector")
+    local data = readFixture("tile.pbf")
+    local svg = Vector.toSVG(data, 256)
+    eq(Vector.toSVG(readFixture("tile.gz"), 256), svg)
+    assert(svg:find('fill-rule="evenodd"', 1, true))
+    assert(svg:find("M80.00 80.00 L80.00 176.00", 1, true)) -- polygon hole
+    assert(svg:find("M-20.00 128.00 L276.00 128.00", 1, true)) -- tile buffer is clipped by SVG viewport
+    assert(svg:find("a2 2", 1, true)) -- points
+    assert(Vector.toSVG("", 256):find("<svg", 1, true)) -- valid empty tile
+    for _, broken in ipairs({data:sub(1, -2), "\26\255", readFixture("tile.gz"):sub(1, -2),
+        readFixture("oversized.gz")}) do
+        assert(not pcall(Vector.toSVG, broken, 256))
+    end
 end)
 test("locale catalogs support extension and fall back to English", function()
     local locale
@@ -172,7 +196,7 @@ test("file opening restores independent per-map metadata without a plugin menu",
                 flush=function() return dir end,
             }
         end},
-        ["offlinemap/raster"] = {supports=Raster.supports, new=function() return {} end},
+        ["offlinemap/renderer"] = {supports=Renderer.supports, new=function() return {} end},
         ["offlinemap/viewer"] = {new=function(_, config) return config end},
         ["ui/uimanager"] = {show=function(_, widget) viewer=widget end},
         ["ui/widget/infomessage"] = {}, ["logger"] = {},

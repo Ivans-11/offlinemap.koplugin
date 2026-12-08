@@ -1,16 +1,35 @@
 local _ = require("offlinemap/i18n")
--- Decode image tiles with KOReader, returning an owned grayscale BlitBuffer.
-local Raster = {}
-Raster.__index = Raster
+-- Render tiles with KOReader, returning an owned grayscale BlitBuffer.
+local Renderer = {}
+Renderer.__index = Renderer
 local function uint(data, pos, size)
     if pos + size - 1 > #data then return nil end
     local n = 0
     for i = pos, pos + size - 1 do n = n * 256 + data:byte(i) end
     return n
 end
-function Raster.dimensions(data)
+local function little(data, pos, size)
+    if pos + size - 1 > #data then return nil end
+    return uint(data:sub(pos, pos + size - 1):reverse(), 1, size)
+end
+function Renderer.dimensions(data)
     if data:sub(1, 8) == "\137PNG\r\n\26\n" and data:sub(13, 16) == "IHDR" then
         return uint(data, 17, 4), uint(data, 21, 4)
+    end
+    if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" then
+        local length = little(data, 5, 4)
+        if not length or length + 8 ~= #data then return nil end
+        local kind, chunk = data:sub(13, 16), little(data, 17, 4)
+        if not chunk or chunk + 20 > #data then return nil end
+        if kind == "VP8X" and chunk == 10 then
+            return little(data, 25, 3) + 1, little(data, 28, 3) + 1
+        elseif kind == "VP8 " and chunk >= 10 and data:sub(24, 26) == "\157\1\42" then
+            return little(data, 27, 2) % 16384, little(data, 29, 2) % 16384
+        elseif kind == "VP8L" and chunk >= 5 and data:byte(21) == 47 then
+            local bits = little(data, 22, 4)
+            return bits % 16384 + 1, math.floor(bits / 16384) % 16384 + 1
+        end
+        return nil
     end
     if data:sub(1, 2) ~= "\255\216" then return nil end
     local pos = 3
@@ -31,15 +50,26 @@ function Raster.dimensions(data)
         end
     end
 end
-function Raster.supports(info) return info.format == "png" or info.format == "jpeg" end
-function Raster.new()
-    return setmetatable({ RenderImage = require("ui/renderimage"), BB = require("ffi/blitbuffer") }, Raster)
+function Renderer.supports(info)
+    return info.format == "png" or info.format == "jpeg" or info.format == "webp"
+        or info.format == "pbf" or info.format == "mvt"
 end
-function Raster:render(data, size)
+function Renderer.new(info)
+    return setmetatable({ vector = info and info.kind == "vector",
+        RenderImage = require("ui/renderimage"), BB = require("ffi/blitbuffer") }, Renderer)
+end
+function Renderer:render(data, size)
     if #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
-    local w, h = Raster.dimensions(data)
-    if not w or not h or w < 1 or h < 1 or w > 1024 or h > 1024 then
-        return nil, _("Invalid PNG/JPEG tile, or dimensions exceed 1024 pixels.")
+    local webp = data:sub(1, 4) == "RIFF"
+    if self.vector then
+        local converted, svg = pcall(require("offlinemap/vector").toSVG, data, size)
+        if not converted then return nil, _("Invalid or too complex vector tile.") end
+        data = svg
+    else
+        local w, h = Renderer.dimensions(data)
+        if not w or not h or w < 1 or h < 1 or w > 1024 or h > 1024 then
+            return nil, _("Invalid image tile, or dimensions exceed 1024 pixels.")
+        end
     end
     local ok, image = pcall(self.RenderImage.renderImageData, self.RenderImage, data, #data, false, size, size)
     if not ok or not image then return nil, _("Image decoding failed.") end
@@ -54,8 +84,12 @@ function Raster:render(data, size)
         gray:fill(self.BB.COLOR_WHITE)
         local kind = image:getType()
         if kind == self.BB.TYPE_BB8A or kind == self.BB.TYPE_BBRGB32 then
-            -- PNG goes through MuPDF, which returns premultiplied alpha.
-            gray:pmulalphablitFrom(image, 0, 0, 0, 0, size, size)
+            if webp then
+                -- KOReader's libwebp decoder returns straight RGBA.
+                gray:alphablitFrom(image, 0, 0, 0, 0, size, size)
+            else
+                gray:pmulalphablitFrom(image, 0, 0, 0, 0, size, size)
+            end
         else
             gray:blitFrom(image, 0, 0, 0, 0, size, size)
         end
@@ -67,4 +101,4 @@ function Raster:render(data, size)
     end
     return gray, nil, size * size
 end
-return Raster
+return Renderer

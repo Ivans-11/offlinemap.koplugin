@@ -29,16 +29,13 @@ function OfflineMap:openFile(file)
     local provider, model, viewer
     local ok, err = pcall(function()
         provider = require("offlinemap/mbtiles").open(file)
-        local Raster = require("offlinemap/raster")
-        if provider.kind == "vector" then
-            error(_("This file contains PBF/MVT vector tiles, which are not supported yet. Please use PNG/JPEG MBTiles."), 0)
-        end
-        if not Raster.supports(provider:info()) then
-            error(_.format("Unsupported tile format: %s. PNG/JPEG is currently supported.", provider.format), 0)
+        local Renderer = require("offlinemap/renderer")
+        if not Renderer.supports(provider:info()) then
+            error(_.format("Unsupported tile format: %s.", provider.format), 0)
         end
         local doc_settings = DocSettings:open(file)
         local saved = doc_settings:readSetting("offlinemap_view")
-        model = require("offlinemap/model").new(provider, Raster.new(), saved)
+        model = require("offlinemap/model").new(provider, Renderer.new(provider:info()), saved)
         viewer = require("offlinemap/viewer"):new{
             model = model,
             on_save = function(state)

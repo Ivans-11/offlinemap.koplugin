@@ -32,9 +32,10 @@ function MBTiles.open(path)
         self.format = (self.metadata.format or ""):lower()
         if self.format == "jpg" then self.format = "jpeg" end
         if self.format == "" then
-            local sample = self.db:rowexec("SELECT hex(substr(tile_data,1,8)) FROM tiles LIMIT 1") or ""
-            if sample == "89504E470D0A1A0A" then self.format = "png"
+            local sample = self.db:rowexec("SELECT hex(substr(tile_data,1,12)) FROM tiles LIMIT 1") or ""
+            if sample:sub(1, 16) == "89504E470D0A1A0A" then self.format = "png"
             elseif sample:sub(1, 4) == "FFD8" then self.format = "jpeg"
+            elseif sample:sub(1, 8) == "52494646" and sample:sub(17, 24) == "57454250" then self.format = "webp"
             else self.format = "unknown" end
         end
         self.kind = (self.format == "pbf" or self.format == "mvt") and "vector" or "raster"

@@ -19,28 +19,8 @@ local Canvas = Widget:extend{}
 function Canvas:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local model = self.model
-    local size, width, height = model.tile_size, self.dimen.w, self.dimen.h
-    local left = math.floor(model.x * size - width / 2)
-    local top = math.floor(model.y * size - height / 2)
-    bb:paintRect(x, y, width, height, BB.COLOR_WHITE)
-    local missing = 0
-    for ty = math.floor(top / size), math.floor((top + height - 1) / size) do
-        for tx = math.floor(left / size), math.floor((left + width - 1) / size) do
-            local px, py = tx * size - left, ty * size - top
-            local sx, sy = math.max(0, -px), math.max(0, -py)
-            local dx, dy = math.max(0, px), math.max(0, py)
-            local w, h = math.min(size - sx, width - dx), math.min(size - sy, height - dy)
-            local tile = model:tile(model.z, tx, ty)
-            if tile then
-                bb:blitFrom(tile, x + dx, y + dy, sx, sy, w, h)
-            else
-                missing = missing + 1
-                bb:paintRect(x + dx, y + dy, w, h, BB.COLOR_LIGHT_GRAY)
-                if sx == 0 then bb:paintRect(x + dx, y + dy, 1, h, BB.COLOR_GRAY) end
-                if sy == 0 then bb:paintRect(x + dx, y + dy, w, 1, BB.COLOR_GRAY) end
-            end
-        end
-    end
+    local width, height = self.dimen.w, self.dimen.h
+    local _, missing = model:paintTo(bb, x, y, width, height)
     local lon, lat = Geo.unproject(model.x, model.y, model.z)
     local status = string.format("Z%d   %.4f, %.4f", model.z, lat, lon)
     if model.last_error then status = status .. "   " .. _("Tile error (see Info)")
@@ -75,9 +55,9 @@ function Viewer:init()
     self.buttons:handleEvent(Event:new("Unfocus"))
     self.canvas = Canvas:new{
         model = self.model,
-        dimen = Geom:new{ x = 0, y = self.buttons:getSize().h, w = width, h = height - self.buttons:getSize().h },
+        dimen = Geom:new{ x = 0, y = 0, w = width, h = height - self.buttons:getSize().h },
     }
-    self[1] = VerticalGroup:new{ align = "left", self.buttons, self.canvas }
+    self[1] = VerticalGroup:new{ align = "left", self.canvas, self.buttons }
     local range = self.canvas.dimen
     self.ges_events = {
         MapSwipe = { GestureRange:new{ ges = "swipe", range = range } },

@@ -19,6 +19,9 @@ function OfflineMap:init()
         -- Already listed by extension in Open with; do not list it a second
         -- time among the generic auxiliary handlers, or for unrelated files.
         enabled_func = function() return false end,
+        -- CoverBrowser and Book information use the Document interface,
+        -- while interactive opening still goes through this plugin.
+        new = function(_, config) return require("offlinemap/document"):new(config) end,
     })
 end
 function OfflineMap:openFile(file)

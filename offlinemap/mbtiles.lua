@@ -49,7 +49,9 @@ function MBTiles.open(path)
 end
 
 function MBTiles:info()
-    return { name = self.metadata.name or self.path:match("[^/]+$"),
+    local name = self.metadata.name
+    if not name or not name:find("%S") then name = "MBTiles Map" end
+    return { name = name,
         format = self.format, kind = self.kind, zooms = self.zooms,
         attribution = self.metadata.attribution, bounds = self.metadata.bounds }
 end

@@ -57,6 +57,33 @@ function Model:tile(z, x, y)
     self.cache:set(key, { image = tile, onFree = freeTile }, tile and bytes or 0)
     return tile
 end
+function Model:paintTo(bb, x, y, width, height)
+    local BB = require("ffi/blitbuffer")
+    local size = self.tile_size
+    local left = math.floor(self.x * size - width / 2)
+    local top = math.floor(self.y * size - height / 2)
+    bb:paintRect(x, y, width, height, BB.COLOR_WHITE)
+    local drawn, missing = 0, 0
+    for ty = math.floor(top / size), math.floor((top + height - 1) / size) do
+        for tx = math.floor(left / size), math.floor((left + width - 1) / size) do
+            local px, py = tx * size - left, ty * size - top
+            local sx, sy = math.max(0, -px), math.max(0, -py)
+            local dx, dy = math.max(0, px), math.max(0, py)
+            local w, h = math.min(size - sx, width - dx), math.min(size - sy, height - dy)
+            local tile = self:tile(self.z, tx, ty)
+            if tile then
+                drawn = drawn + 1
+                bb:blitFrom(tile, x + dx, y + dy, sx, sy, w, h)
+            else
+                missing = missing + 1
+                bb:paintRect(x + dx, y + dy, w, h, BB.COLOR_LIGHT_GRAY)
+                if sx == 0 then bb:paintRect(x + dx, y + dy, 1, h, BB.COLOR_GRAY) end
+                if sy == 0 then bb:paintRect(x + dx, y + dy, w, 1, BB.COLOR_GRAY) end
+            end
+        end
+    end
+    return drawn, missing
+end
 function Model:close()
     self.cache:clear()
     self.provider:close()

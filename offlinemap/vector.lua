@@ -1,5 +1,5 @@
 -- Bounded MVT decoder and a basic grayscale style. KOReader renders the SVG.
--- No external styles, fonts, labels or native map engine are required.
+-- No external styles, fonts or native map engine are required.
 local Vector = {}
 local MAX_BYTES, MAX_FEATURES, MAX_POINTS = 4 * 1024 * 1024, 4000, 30000
 
@@ -79,6 +79,7 @@ end
 local function geometry(data, kind, extent, size, budget)
     local r, parts = reader(data), {}
     local x, y, vertices, open, start = 0, 0, 0, false, 1
+    local anchor
     local scale = size / extent
     local function finish()
         assert(not open or (kind == 2 and vertices >= 2), "unfinished geometry")
@@ -114,6 +115,9 @@ local function geometry(data, kind, extent, size, budget)
                 vertices = vertices + 1
                 local px, py = x * scale, y * scale
                 if kind == 1 then
+                    if not anchor and px >= 0 and px < size and py >= 0 and py < size then
+                        anchor = { x = px, y = py }
+                    end
                     parts[#parts + 1] = string.format("M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z", px - 2, py)
                 else
                     parts[#parts + 1] = string.format("%s%.2f %.2f", op == 1 and "M" or "L", px, py)
@@ -122,7 +126,36 @@ local function geometry(data, kind, extent, size, budget)
         end
     end
     finish()
-    return table.concat(parts, " ")
+    return table.concat(parts, " "), anchor
+end
+
+local function propertyValue(data)
+    local r = reader(data)
+    while r.pos <= #data do
+        local n, w, v = field(r)
+        if n == 1 and w == 2 and #v <= 256 then
+            return v:gsub("%c", " "):match("^%s*(.-)%s*$")
+        elseif (n == 4 or n == 5) and w == 0 then return v
+        elseif n == 6 and w == 0 then return v % 2 == 0 and v / 2 or -(v + 1) / 2 end
+    end
+    return false
+end
+
+local function labelProperties(tags, keys, values, language)
+    local r, props = reader(tags), {}
+    while r.pos <= #tags do
+        local key, index = keys[varint(r) + 1], varint(r) + 1
+        assert(key and values[index] ~= nil, "invalid feature tags")
+        if key == "name" or key == "name:en" or key == "name:" .. language or key == "rank" then
+            props[key] = values[index]
+        end
+    end
+    local function name(key)
+        local v = props[key]
+        return type(v) == "string" and v ~= "" and v or nil
+    end
+    return name("name:" .. language) or name("name") or name("name:en"),
+        type(props.rank) == "number" and props.rank or 100
 end
 
 local function style(name, kind)
@@ -137,10 +170,12 @@ local function style(name, kind)
     return 'fill="#e5e5e5"'
 end
 
-function Vector.toSVG(data, size)
+function Vector.toSVG(data, size, language, zoom)
     data = unpackTile(data)
+    language = language or "en"
     local tile, groups = reader(data), { {}, {}, {} }
-    local budget = { points = 0, features = 0 }
+    local labels = {}
+    local budget = { points = 0, features = 0, properties = 0 }
     local layers = 0
     while tile.pos <= #data do
         local number, wire, value = field(tile)
@@ -148,33 +183,50 @@ function Vector.toSVG(data, size)
             assert(wire == 2, "invalid layer")
             layers = layers + 1
             assert(layers <= 64, "too many layers")
-            local layer, features = reader(value), {}
+            local layer, features, keys, values = reader(value), {}, {}, {}
             local name, extent, version = "", 4096, 1
             while layer.pos <= #layer.data do
                 local n, w, v = field(layer)
+                if n == 3 or n == 4 then
+                    budget.properties = budget.properties + 1
+                    assert(budget.properties <= 65536, "too many properties")
+                end
                 if n == 1 then assert(w == 2, "invalid layer name"); name = v:lower()
                 elseif n == 2 then
                     assert(w == 2, "invalid feature")
                     budget.features = budget.features + 1
                     assert(budget.features <= MAX_FEATURES, "too many features")
                     features[#features + 1] = v
+                elseif n == 3 then assert(w == 2, "invalid key"); keys[#keys + 1] = v
+                elseif n == 4 then assert(w == 2, "invalid value"); values[#values + 1] = propertyValue(v)
                 elseif n == 5 then assert(w == 0, "invalid extent"); extent = v
                 elseif n == 15 then assert(w == 0, "invalid version"); version = v end
             end
             assert(extent >= 1 and extent <= 65536 and (version == 1 or version == 2), "unsupported layer")
             for _, feature in ipairs(features) do
-                local r, kind, commands = reader(feature), 0, {}
+                local r, kind, commands, tags = reader(feature), 0, {}, {}
                 while r.pos <= #feature do
                     local n, w, v = field(r)
-                    if n == 3 then assert(w == 0, "invalid type"); kind = v
+                    if n == 2 then assert(w == 2, "invalid tags"); tags[#tags + 1] = v
+                    elseif n == 3 then assert(w == 0, "invalid type"); kind = v
                     elseif n == 4 then assert(w == 2, "invalid geometry"); commands[#commands + 1] = v end
                 end
                 assert(kind >= 0 and kind <= 3, "unsupported geometry")
                 if kind > 0 then
-                    local path = geometry(table.concat(commands), kind, extent, size, budget)
+                    local path, anchor = geometry(table.concat(commands), kind, extent, size, budget)
                     if path ~= "" then
                         local group = groups[4 - kind] -- areas, then lines, then points
                         group[#group + 1] = '<path ' .. style(name, kind) .. ' d="' .. path .. '"/>'
+                    end
+                    local place = name == "place"
+                    local minzoom = place and 0 or (name == "poi" and 14 or 10)
+                    if anchor and (zoom or 0) >= minzoom then
+                        local text, rank = labelProperties(table.concat(tags), keys, values, language)
+                        if text then
+                            anchor.text, anchor.rank, anchor.place = text, rank, place
+                            anchor.order = #labels + 1
+                            labels[#labels + 1] = anchor
+                        end
                     end
                 end
             end
@@ -186,6 +238,13 @@ function Vector.toSVG(data, size)
         .. '<rect width="100%" height="100%" fill="white"/><g fill-rule="evenodd" stroke-linejoin="round" stroke-linecap="round">'
         .. table.concat(groups[1]) .. table.concat(groups[2]) .. table.concat(groups[3]) .. '</g></svg>'
     assert(#svg <= MAX_BYTES, "rendering too complex")
-    return svg
+    table.sort(labels, function(a, b)
+        if a.place ~= b.place then return a.place end
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        return a.order < b.order
+    end)
+    -- Bound text shaping work even for very dense point layers.
+    for i = #labels, 65, -1 do labels[i] = nil end
+    return svg, labels
 end
 return Vector

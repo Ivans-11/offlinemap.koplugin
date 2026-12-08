@@ -149,7 +149,7 @@ function Viewer:showInfo()
         text = text .. "\n\n" .. _("Direction keys pan; previous/next page zoom in/out.\nPress selects the toolbar; Back returns to the map or closes it.")
     end
     if info.kind == "vector" then
-        text = text .. "\n\n" .. _("Vector maps use a basic built-in style without labels.")
+        text = text .. "\n\n" .. _("Vector maps use a basic built-in style with place and point-of-interest labels.")
     end
     if info.attribution then text = text .. "\n\n" .. _.format("Attribution: %s", info.attribution:sub(1, 1500)) end
     if self.model.last_error then text = text .. "\n\n" .. _.format("Last error: %s", self.model.last_error:sub(1, 500)) end

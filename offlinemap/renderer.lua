@@ -58,13 +58,49 @@ function Renderer.new(info)
     return setmetatable({ vector = info and info.kind == "vector",
         RenderImage = require("ui/renderimage"), BB = require("ffi/blitbuffer") }, Renderer)
 end
-function Renderer:render(data, size)
+local function paintLabels(bb, labels, size)
+    if #labels == 0 then return end
+    local TextWidget = require("ui/widget/textwidget")
+    local Font = require("ui/font")
+    local BB = require("ffi/blitbuffer")
+    local occupied, seen = {}, {}
+    for _, label in ipairs(labels) do
+        if #occupied >= 16 then break end
+        if not seen[label.text] then
+            local widget = TextWidget:new{
+                text = label.text, face = Font:getFace("cfont", label.place and 14 or 12),
+                padding = 0, max_width = size - 12, auto_para_direction = true,
+            }
+            local ok, err = pcall(function()
+                local dimen = widget:getSize()
+                local x = math.floor(label.x - dimen.w / 2)
+                local y = math.floor(label.y + 5)
+                local box = { x = x - 2, y = y - 1, w = dimen.w + 4, h = dimen.h + 2 }
+                -- Keep labels inside their tile so adjacent tiles cannot clip or overlap them.
+                if box.x < 2 or box.y < 2 or box.x + box.w > size - 2 or box.y + box.h > size - 2 then return end
+                for _, other in ipairs(occupied) do
+                    if box.x < other.x + other.w + 3 and box.x + box.w + 3 > other.x
+                        and box.y < other.y + other.h + 3 and box.y + box.h + 3 > other.y then return end
+                end
+                bb:paintRect(box.x, box.y, box.w, box.h, BB.COLOR_WHITE)
+                widget:paintTo(bb, x, y)
+                occupied[#occupied + 1], seen[label.text] = box, true
+            end)
+            widget:free()
+            if not ok then error(err, 0) end
+        end
+    end
+end
+
+function Renderer:render(data, size, zoom)
     if #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
     local webp = data:sub(1, 4) == "RIFF"
+    local labels
     if self.vector then
-        local converted, svg = pcall(require("offlinemap/vector").toSVG, data, size)
+        local converted, svg, names = pcall(require("offlinemap/vector").toSVG, data, size,
+            _.locale():match("^[^_]+"), zoom)
         if not converted then return nil, _("Invalid or too complex vector tile.") end
-        data = svg
+        data, labels = svg, names
     else
         local w, h = Renderer.dimensions(data)
         if not w or not h or w < 1 or h < 1 or w > 1024 or h > 1024 then
@@ -93,6 +129,7 @@ function Renderer:render(data, size)
         else
             gray:blitFrom(image, 0, 0, 0, 0, size, size)
         end
+        if labels then paintLabels(gray, labels, size) end
     end)
     image:free()
     if not converted then

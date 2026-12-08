@@ -56,7 +56,7 @@ function Model:tile(z, x, y)
     if not ok then err = tostring(data)
     elseif data then
         local rendered
-        rendered, tile, err, bytes = pcall(self.renderer.render, self.renderer, data, self.tile_size)
+        rendered, tile, err, bytes = pcall(self.renderer.render, self.renderer, data, self.tile_size, z)
         if not rendered then err, tile = tostring(tile), nil end
     end
     if err then self.last_error = err end

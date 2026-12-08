@@ -159,6 +159,13 @@ test("MVT raw/gzip geometry and bounded decoding", function()
         readFixture("oversized.gz")}) do
         assert(not pcall(Vector.toSVG, broken, 256))
     end
+    local labeled = readFixture("labels.pbf")
+    local _, labels = Vector.toSVG(labeled, 256, "zh", 14)
+    eq(#labels, 4); eq(labels[1].text, "湖边镇"); assert(labels[1].place)
+    eq(labels[1].x, 128); eq(labels[1].y, 128)
+    _, labels = Vector.toSVG(labeled, 256, "de", 10)
+    eq(#labels, 2); eq(labels[1].text, "Town & Lake") -- local name fallback; POIs wait until z14
+    assert(not pcall(Vector.toSVG, readFixture("bad-labels.pbf"), 256, "en", 14))
 end)
 test("locale catalogs support extension and fall back to English", function()
     local locale

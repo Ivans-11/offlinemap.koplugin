@@ -37,6 +37,33 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
     (out / "tile.pbf").write_bytes(vector)
     (out / "tile.gz").write_bytes(gzip.compress(vector))
     (out / "oversized.gz").write_bytes(gzip.compress(b"x" * (4 * 1024 * 1024 + 1)))
+    def varint(value):
+        result = bytearray()
+        while value > 127:
+            result.append((value & 127) | 128)
+            value >>= 7
+        return bytes(result) + bytes([value])
+
+    def field(number, value):
+        if isinstance(value, int):
+            return varint(number * 8) + varint(value)
+        return varint(number * 8 + 2) + varint(len(value)) + value
+
+    def named_layer(name, points, bad_index=False):
+        layer = field(1, name.encode()) + field(5, 256) + field(15, 2)
+        for x, y in points:
+            tags = bytes([0, 9 if bad_index else 1, 1, 2])
+            geometry = varint(9) + varint(x * 2) + varint(y * 2)
+            layer += field(2, field(2, tags) + field(3, 1) + field(4, geometry))
+        layer += field(3, b"name") + field(3, b"name:zh")
+        # A numeric value before the strings must not shift the tag indices.
+        layer += field(4, field(5, 7)) + field(4, field(1, b"Town & Lake"))
+        layer += field(4, field(1, "湖边镇".encode()))
+        return field(3, layer)
+
+    (out / "labels.pbf").write_bytes(named_layer("poi", [(128, 128), (1, 1)])
+                                    + named_layer("place", [(128, 128), (128, 200)]))
+    (out / "bad-labels.pbf").write_bytes(named_layer("place", [(128, 128)], bad_index=True))
     for name in ["sparse", "vector", "empty", "broken"]:
         with sqlite3.connect(out / f"{name}.mbtiles") as db:
             db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")

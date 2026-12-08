@@ -3,7 +3,7 @@ return {
     ["Browse local MBTiles maps without a network connection."] = "无需网络，浏览本地 MBTiles 地图。",
     ["Offline maps (MBTiles)"] = "离线地图（MBTiles）",
     ["Unsupported tile format: %s."] = "不支持的瓦片格式：%s。",
-    ["Vector maps use a basic built-in style without labels."] = "矢量地图使用基础内置样式，暂不显示文字标注。",
+    ["Vector maps use a basic built-in style with place and point-of-interest labels."] = "矢量地图使用基础内置样式，显示地名和兴趣点名称。",
     ["Invalid or too complex vector tile."] = "矢量瓦片无效或过于复杂。",
     ["Cannot open map:\n%s"] = "无法打开地图：\n%s",
     ["Cannot save map position. Check that the metadata location is writable."] = "无法保存地图位置，请检查元数据保存位置是否可写。",

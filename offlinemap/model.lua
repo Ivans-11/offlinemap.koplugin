@@ -22,9 +22,25 @@ end
 function Model:reset()
     local start = self.provider.start
     self.z, self.x, self.y = start.z, Geo.normalize(start.x, start.y, start.z)
+    self.history = {}
+end
+function Model:setView(z, x, y)
+    x, y = Geo.normalize(x, y, z)
+    if z == self.z and x == self.x and y == self.y then return false end
+    local history = self.history
+    history[#history + 1] = self:state()
+    if #history > 50 then table.remove(history, 1) end
+    self.z, self.x, self.y = z, x, y
+    return true
+end
+function Model:back()
+    local previous = table.remove(self.history)
+    if not previous then return false end
+    self.z, self.x, self.y = previous.z, previous.x, previous.y
+    return true
 end
 function Model:pan(dx, dy)
-    self.x, self.y = Geo.normalize(self.x + dx / self.tile_size, self.y + dy / self.tile_size, self.z)
+    return self:setView(self.z, self.x + dx / self.tile_size, self.y + dy / self.tile_size)
 end
 function Model:zoom(delta, dx, dy)
     for index, z in ipairs(self.provider.zooms) do
@@ -35,8 +51,7 @@ function Model:zoom(delta, dx, dy)
             -- Optional pixel offsets select the new center in the current view.
             local x = self.x + (dx or 0) / self.tile_size
             local y = self.y + (dy or 0) / self.tile_size
-            self.z, self.x, self.y = target, Geo.normalize(x * factor, y * factor, target)
-            return true
+            return self:setView(target, x * factor, y * factor)
         end
     end
     return false

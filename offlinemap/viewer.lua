@@ -46,7 +46,8 @@ function Viewer:init()
             { text = _("Close"), callback = function() self:onClose() end },
             { text = "−", callback = function() self:onZoom(-1) end },
             { text = "+", callback = function() self:onZoom(1) end },
-            { text = _("Start"), callback = function() self.model:reset(); self:refresh() end },
+            { text = _("Back"), enabled_func = function() return #self.model.history > 0 end,
+                callback = function() self:onHistoryBack() end },
             { text = _("Search"), enabled = self.model.provider.kind == "vector",
                 callback = function() require("offlinemap/search").show(self) end },
             { text = _("Info"), callback = function() self:showInfo() end },
@@ -88,6 +89,11 @@ function Viewer:paintTo(bb, x, y)
     InputContainer.paintTo(self, bb, x, y)
 end
 function Viewer:onShow() self:refresh(true); return true end
+function Viewer:onHistoryBack()
+    self.pan = nil
+    if self.model:back() then self:refresh() end
+    return true
+end
 function Viewer:onZoom(delta)
     if self.model:zoom(delta) then self:refresh() end
     return true
@@ -143,16 +149,12 @@ function Viewer:onMapSwipe(_, ges)
 end
 function Viewer:showInfo()
     local info = self.model.provider:info()
-    local text = tostring(info.name) .. "\n" .. self.model.provider.path .. "\n" .. _.format("Format: %s", info.format)
+    local text = tostring(info.name) .. "\n" .. _.format("Format: %s", info.format)
         .. "\n" .. _.format("Zoom levels: %s", table.concat(info.zooms, ", "))
-        .. "\n\n" .. _("Swipe, or drag and release, to pan; double-tap to zoom in.\nStart returns to the file's initial position.\nGray squares indicate missing or unreadable tiles.")
-    if Device:hasKeys() then
-        text = text .. "\n\n" .. _("Direction keys pan; previous/next page zoom in/out.\nPress selects the toolbar; Back returns to the map or closes it.")
+    if info.attribution then
+        local attribution = require("util").htmlToPlainText(info.attribution:sub(1, 1500))
+        if attribution:find("%S") then text = text .. "\n\n" .. _.format("Attribution: %s", attribution) end
     end
-    if info.kind == "vector" then
-        text = text .. "\n\n" .. _("Vector maps use a basic built-in style with place and point-of-interest labels.")
-    end
-    if info.attribution then text = text .. "\n\n" .. _.format("Attribution: %s", info.attribution:sub(1, 1500)) end
     if self.model.last_error then text = text .. "\n\n" .. _.format("Last error: %s", self.model.last_error:sub(1, 500)) end
     UIManager:show(InfoMessage:new{ text = text })
 end

@@ -89,6 +89,24 @@ test("invalid saved position falls back; zoom preserves location across sparse l
     model:pan(-512, -10000); eq(model.x, 3.5); eq(model.y, 0)
     model:close()
 end)
+test("view history restores movements, zooms and jumps without recording no-ops", function()
+    local model = Model.new(MBTiles.open(dir .. "/sparse.mbtiles"), {}, {z=4,x=6,y=5})
+    assert(not model:back()); model:pan(0, 0); assert(not model:zoom(1)); eq(#model.history, 0)
+    local states = {model:state()}
+    model:pan(128, 64); states[2] = model:state()
+    model:zoom(-1); states[3] = model:state()
+    model:setView(4, 9, 7)
+    for i = #states, 1, -1 do
+        assert(model:back())
+        eq(model.z, states[i].z); eq(model.x, states[i].x); eq(model.y, states[i].y)
+    end
+    assert(not model:back())
+    for i = 1, 60 do model:pan(1, 0) end
+    eq(#model.history, 50)
+    for i = 1, 50 do assert(model:back()) end
+    near(model.x, 6 + 10/256); assert(not model:back())
+    model:close()
+end)
 test("tile cache avoids repeated reads and frees images on eviction and close", function()
     local freed, reads = 0, 0
     local model = Model.new({ start={z=6,x=0,y=0}, zooms={6}, close=function() end,
@@ -235,7 +253,7 @@ test("locale catalogs support extension and fall back to English", function()
     locale = "es-MX"
     eq(I18n("Info"), "Información")
     eq(I18n("Close"), "Cerrar")
-    eq(I18n("Start"), "Start")
+    eq(I18n("Back"), "Back")
     locale = "zh_TW"; eq(I18n("Close"), "退出")
     package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
     G_reader_settings = nil
@@ -330,6 +348,12 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))
     end
     local start = model:state()
+    local back = viewer.buttons.buttons[1][4]
+    assert(not back.enabled_func())
+    viewer:onMapPan(nil, {relative={x=40,y=20}})
+    viewer:onMapPanRelease(); assert(back.enabled_func())
+    back.callback(); near(model.x, start.x); near(model.y, start.y)
+    assert(not back.enabled_func())
     key("MapRight"); assert(model.x > start.x)
     key("MapLeft"); near(model.x, start.x)
     key("MapDown"); assert(model.y > start.y)
@@ -338,11 +362,12 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     key("ZoomOut"); eq(model.z, start.z)
     key("MapControls"); assert(focused and viewer.buttons.key_events_enabled)
     for _, mode in ipairs({1, 0}) do
-        local old_layout, state = viewer[1], model:state()
+        local old_layout, state, history = viewer[1], model:state(), model.history
         viewer.pan = {x=100,y=50} -- discard a drag begun in the old orientation
         viewer:onSetRotationMode(mode)
         assert(old_layout.freed and viewer[1] ~= old_layout and not closed)
         eq(viewer.model, model); near(model.x, state.x); near(model.y, state.y); eq(model.z, state.z)
+        eq(model.history, history)
         eq(viewer.dimen.w, width); eq(viewer.dimen.h, height)
         eq(viewer.buttons.width, width); eq(viewer.canvas.dimen.h, height-50)
         eq(viewer.ges_events.MapPan[1].range, viewer.canvas.dimen)

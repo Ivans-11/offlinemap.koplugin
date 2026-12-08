@@ -59,8 +59,7 @@ function Search.show(viewer)
                             callback = function()
                                 if viewer.closed then return end
                                 local model = viewer.model
-                                model.z = place.z
-                                model.x, model.y = Geo.project(place.lon, place.lat, place.z)
+                                model:setView(place.z, Geo.project(place.lon, place.lat, place.z))
                                 viewer.pan = nil
                                 viewer:refresh(true)
                             end,

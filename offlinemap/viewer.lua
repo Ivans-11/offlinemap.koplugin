@@ -40,17 +40,18 @@ function Viewer:init()
     local width, height = Device.screen:getWidth(), Device.screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = width, h = height }
     self.refresh_count = 0
+    local button_height = Device.screen:scaleBySize(32)
     self.buttons = ButtonTable:new{
         width = width, show_parent = self, key_events_enabled = false,
         buttons = { {
-            { text = _("Close"), callback = function() self:onClose() end },
-            { text = "−", callback = function() self:onZoom(-1) end },
-            { text = "+", callback = function() self:onZoom(1) end },
-            { text = _("Back"), enabled_func = function() return #self.model.history > 0 end,
+            { icon = "chevron.left", height = button_height, enabled_func = function() return #self.model.history > 0 end,
                 callback = function() self:onHistoryBack() end },
-            { text = _("Search"), enabled = self.model.provider.kind == "vector",
+            { text = "−", height = button_height, callback = function() self:onZoom(-1) end },
+            { text = "+", height = button_height, callback = function() self:onZoom(1) end },
+            { icon = "appbar.search", height = button_height, enabled = self.model.provider.kind == "vector",
                 callback = function() require("offlinemap/search").show(self) end },
-            { text = _("Info"), callback = function() self:showInfo() end },
+            { icon = "info", height = button_height, callback = function() self:showInfo() end },
+            { icon = "close", height = button_height, callback = function() self:onClose() end },
         } },
     }
     -- Direction keys initially move the map; Press enables native toolbar navigation.

@@ -317,6 +317,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     local device = {
         hasKeys=function() return true end,
         screen={getWidth=function() return width end, getHeight=function() return height end,
+            scaleBySize=function(_, size) return size end,
             getRotationMode=function() return rotation end,
             setRotationMode=function(_, mode) rotation=mode; width,height=height,width end},
         input={group={Back={"Back"}, PgBack={"LPgBack", "RPgBack"}, PgFwd={"LPgFwd", "RPgFwd"}}},
@@ -348,7 +349,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))
     end
     local start = model:state()
-    local back = viewer.buttons.buttons[1][4]
+    local back = viewer.buttons.buttons[1][1]
     assert(not back.enabled_func())
     viewer:onMapPan(nil, {relative={x=40,y=20}})
     viewer:onMapPanRelease(); assert(back.enabled_func())

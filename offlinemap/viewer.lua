@@ -20,7 +20,7 @@ function Canvas:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local model = self.model
     local width, height = self.dimen.w, self.dimen.h
-    local _, missing = model:paintTo(bb, x, y, width, height)
+    local missing = select(2, model:paintTo(bb, x, y, width, height))
     local lon, lat = Geo.unproject(model.x, model.y, model.z)
     local status = string.format("Z%d   %.4f, %.4f", model.z, lat, lon)
     if model.last_error then status = status .. "   " .. _("Tile error (see Info)")
@@ -91,7 +91,14 @@ function Viewer:onZoom(delta)
     if self.model:zoom(delta) then self:refresh() end
     return true
 end
-function Viewer:onMapDoubleTap() return self:onZoom(1) end
+function Viewer:onMapDoubleTap(_, ges)
+    local dimen = self.canvas.dimen
+    if self.model:zoom(1, ges.pos.x - dimen.x - dimen.w / 2,
+            ges.pos.y - dimen.y - dimen.h / 2) then
+        self:refresh()
+    end
+    return true
+end
 function Viewer:onMapMove(direction)
     self.model:pan(direction[1] * self.canvas.dimen.w * 0.65, direction[2] * self.canvas.dimen.h * 0.65)
     self:refresh()

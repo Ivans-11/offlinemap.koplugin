@@ -26,13 +26,16 @@ end
 function Model:pan(dx, dy)
     self.x, self.y = Geo.normalize(self.x + dx / self.tile_size, self.y + dy / self.tile_size, self.z)
 end
-function Model:zoom(delta)
+function Model:zoom(delta, dx, dy)
     for index, z in ipairs(self.provider.zooms) do
         if z == self.z then
             local target = self.provider.zooms[index + delta]
             if not target then return false end
             local factor = 2 ^ (target - z)
-            self.z, self.x, self.y = target, Geo.normalize(self.x * factor, self.y * factor, target)
+            -- Optional pixel offsets select the new center in the current view.
+            local x = self.x + (dx or 0) / self.tile_size
+            local y = self.y + (dy or 0) / self.tile_size
+            self.z, self.x, self.y = target, Geo.normalize(x * factor, y * factor, target)
             return true
         end
     end
@@ -44,7 +47,10 @@ function Model:tile(z, x, y)
     x = x % 2 ^ z
     local key = string.format("%d/%d/%d", z, x, y)
     local cached = self.cache:get(key)
-    if cached then return cached.image end
+    if cached then
+        if cached.error then self.last_error = cached.error end
+        return cached.image
+    end
     local ok, data = pcall(self.provider.getTile, self.provider, z, x, y)
     local tile, err, bytes
     if not ok then err = tostring(data)
@@ -54,11 +60,12 @@ function Model:tile(z, x, y)
         if not rendered then err, tile = tostring(tile), nil end
     end
     if err then self.last_error = err end
-    self.cache:set(key, { image = tile, onFree = freeTile }, tile and bytes or 0)
+    self.cache:set(key, { image = tile, error = err, onFree = freeTile }, tile and bytes or 0)
     return tile
 end
 function Model:paintTo(bb, x, y, width, height)
     local BB = require("ffi/blitbuffer")
+    self.last_error = nil
     local size = self.tile_size
     local left = math.floor(self.x * size - width / 2)
     local top = math.floor(self.y * size - height / 2)

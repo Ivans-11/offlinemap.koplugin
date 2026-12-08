@@ -83,6 +83,9 @@ test("invalid saved position falls back; zoom preserves location across sparse l
     eq(model.z, 2); eq(model.x, 1.5); eq(model.y, 1.5)
     assert(model:zoom(1)); eq(model.z, 4); eq(model.x, 6); eq(model.y, 6)
     assert(not model:zoom(1)); assert(model:zoom(-1)); eq(model.x, 1.5)
+    assert(model:zoom(1, 128, -64)); eq(model.x, 8); eq(model.y, 5)
+    assert(not model:zoom(1, 128, -64)); eq(model.x, 8); eq(model.y, 5)
+    model:reset()
     model:pan(-512, -10000); eq(model.x, 3.5); eq(model.y, 0)
     model:close()
 end)
@@ -105,6 +108,8 @@ test("tile cache avoids repeated reads and frees images on eviction and close", 
         eq(reads, before + 1)
     end
     eq(model.last_error, "decode error")
+    model.last_error = nil
+    model:tile(6, 62, 0); eq(model.last_error, "decode error") -- cached failures retain their reason
     model:close(); model:close(); eq(freed, 33)
 end)
 test("raster dimensions are validated and conversion failures release images", function()
@@ -286,6 +291,10 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         eq(viewer.ges_events.MapPanRelease[1].range, viewer.dimen)
         assert(focused and viewer.buttons.key_events_enabled); eq(viewer.buttons.selected.x, 3)
         viewer:onMapPanRelease(); near(model.x, state.x); near(model.y, state.y)
+        viewer:onMapDoubleTap(nil, {pos={x=width/2+64, y=(height-50)/2-32}})
+        eq(model.z, state.z+1)
+        near(model.x, (state.x+64/256)*2); near(model.y, (state.y-32/256)*2)
+        model:reset()
     end
     eq(browser_layouts, 2)
     viewer:onSetRotationMode(0); eq(browser_layouts, 2)

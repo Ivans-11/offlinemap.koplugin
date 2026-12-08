@@ -1,4 +1,7 @@
 return {
+    ["Features per tile"] = "单块瓦片要素上限",
+    ["Vertices per tile"] = "单块瓦片顶点上限",
+    ["Applies to map rendering when you next open a map. Higher limits show more detail but may use more memory and take longer to load."] = "下次打开地图时用于地图绘制。提高上限可显示更多细节，但可能增加内存占用和加载时间。",
     ["Invalid gzip header or trailer."] = "gzip 压缩数据的头部或尾部无效。",
     ["Decompressed tile exceeds the 4 MiB limit."] = "瓦片解压后超过 4 MiB 限制。",
     ["Cannot initialize gzip decompression."] = "无法初始化 gzip 解压。",
@@ -14,7 +17,7 @@ return {
     ["Unknown geometry command."] = "无法识别的几何指令。",
     ["Invalid geometry start command."] = "几何起点指令无效。",
     ["Line command without a valid starting point."] = "线段指令缺少有效起点。",
-    ["Tile exceeds the 30,000 vertex limit."] = "瓦片几何顶点超过 30,000 个限制。",
+    ["Tile exceeds the vertex limit (%d)."] = "瓦片几何顶点超过 %d 个限制。",
     ["Geometry coordinates exceed the supported tile buffer."] = "几何坐标超出支持的瓦片缓冲范围。",
     ["Invalid feature attribute reference."] = "地图要素的属性引用无效。",
     ["Invalid MVT layer encoding."] = "MVT 图层编码无效。",

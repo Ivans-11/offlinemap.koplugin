@@ -199,12 +199,15 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     assert(not pcall(Vector.toSVG, readFixture("bad-labels.pbf"), 256, "en", 14))
     -- Exercise actual decoder failures through the renderer, including localization.
     local renderer = setmetatable({vector=true}, Renderer)
-    local too_many_features = "\26\194\62" .. string.rep("\18\0", 4001)
+    assert(Vector.toSVG("\26\128\125" .. string.rep("\18\0", 8000), 256))
+    assert(Vector.toSVG(readFixture("vertices-40000.pbf"), 256))
+    local too_many_features = readFixture("feature-limit.pbf")
     for _, case in ipairs({
         {"\26\255", "Invalid or incomplete PBF integer."},
         {"\26\2\120\3", "Unsupported MVT layer version (only 1 and 2 are supported)."},
         {readFixture("oversized.gz"), "Decompressed tile exceeds the 4 MiB limit."},
-        {too_many_features, "Tile exceeds the feature limit (4000)."},
+        {too_many_features, "Tile exceeds the feature limit (8000)."},
+        {readFixture("vertices-40001.pbf"), "Tile exceeds the vertex limit (40000)."},
     }) do
         local image, err = renderer:render(case[1], 256)
         eq(image, nil); eq(err, "Vector tile decoding failed: " .. case[2])
@@ -212,7 +215,14 @@ test("MVT raw/gzip geometry and bounded decoding", function()
     local settings = G_reader_settings
     G_reader_settings = {readSetting=function() return "zh_CN" end}
     local _, err = renderer:render(too_many_features, 256)
-    eq(err, "矢量瓦片解码失败：瓦片地图要素超过 4000 个限制。")
+    eq(err, "矢量瓦片解码失败：瓦片地图要素超过 8000 个限制。")
+    local values = {offlinemap_features=9000, offlinemap_vertices=50000}
+    G_reader_settings = {readSetting=function(_, key) return values[key] end}
+    assert(Vector.toSVG(too_many_features, 256))
+    assert(Vector.toSVG(readFixture("vertices-40001.pbf"), 256))
+    values.offlinemap_features, values.offlinemap_vertices = "9000", math.huge
+    assert(not pcall(Vector.toSVG, too_many_features, 256))
+    assert(not pcall(Vector.toSVG, readFixture("vertices-40001.pbf"), 256))
     G_reader_settings = settings
 end)
 test("search index reuse, invalidation, translations and ranking before limiting", function()
@@ -288,7 +298,7 @@ test("locale catalogs support extension and fall back to English", function()
     package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
     G_reader_settings = nil
 end)
-test("file opening restores independent per-map metadata without a plugin menu", function()
+test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }
     local registrations, viewer, records = 0, nil, {}
     function registry:addProvider(extension, mimetype, provider)
@@ -311,12 +321,36 @@ test("file opening restores independent per-map metadata without a plugin menu",
         ["offlinemap/viewer"] = {new=function(_, config) return config end},
         ["ui/uimanager"] = {show=function(_, widget) viewer=widget end},
         ["ui/widget/infomessage"] = {}, ["logger"] = {},
+        ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
     }
     local original = {}
     for name, stub in pairs(stubs) do original[name] = package.loaded[name]; package.loaded[name] = stub end
     local plugin = dofile("main.lua")
+    local menu_registrations = 0
+    plugin.ui = {menu={registerToMainMenu=function() menu_registrations=menu_registrations+1 end}}
     plugin:init(); plugin:init()
-    eq(registrations, 1)
+    eq(registrations, 1); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
+    local menu_items, global_settings = {}, {}
+    local previous_settings = G_reader_settings
+    G_reader_settings = {
+        readSetting=function(_, key) return global_settings[key] end,
+        saveSetting=function(_, key, value) global_settings[key]=value end,
+    }
+    plugin:addToMainMenu(menu_items)
+    eq(menu_items.offlinemap.sorting_hint, "setting")
+    for i, key in ipairs({"features", "vertices"}) do
+        local item = menu_items.offlinemap.sub_item_table[i]
+        item.callback()
+        local spin = viewer
+        spin.value = spin.value + spin.value_step
+        spin.callback(spin)
+        eq(require("offlinemap/settings").get(key), spin.value)
+        assert(item.text_func():find(tostring(spin.value), 1, true))
+        item.callback(); eq(viewer.value, spin.value) -- reopening reads the saved value
+        viewer.value = viewer.default_value; viewer.callback(viewer)
+        eq(require("offlinemap/settings").get(key), spin.default_value)
+    end
+    G_reader_settings = previous_settings
     local provider = registry.known_providers.offlinemap
     assert(provider.order and not provider.callback) -- KOReader dispatches to plugin:openFile
     eq(provider.enabled_func("book.epub"), false) -- no generic/duplicate Open with entry

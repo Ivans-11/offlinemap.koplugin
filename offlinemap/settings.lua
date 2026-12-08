@@ -1,0 +1,44 @@
+local _ = require("offlinemap/i18n")
+local Settings = {}
+local limits = {
+    features = {title="Features per tile", default=8000, min=1000, max=32000, step=1000},
+    vertices = {title="Vertices per tile", default=40000, min=10000, max=160000, step=10000},
+}
+
+function Settings.get(name)
+    local spec = limits[name]
+    local value = G_reader_settings and G_reader_settings:readSetting("offlinemap_" .. name)
+    if type(value) == "number" and value >= spec.min and value <= spec.max and value == math.floor(value) then
+        return value
+    end
+    return spec.default
+end
+
+function Settings.menu()
+    local items = {}
+    for i, name in ipairs({"features", "vertices"}) do
+        local spec = limits[name]
+        items[i] = {
+            text_func = function() return string.format("%s: %d", _(spec.title), Settings.get(name)) end,
+            keep_menu_open = true,
+            callback = function(menu)
+                local SpinWidget = require("ui/widget/spinwidget")
+                require("ui/uimanager"):show(SpinWidget:new{
+                    title_text = _(spec.title),
+                    info_text = _("Applies to map rendering when you next open a map. Higher limits show more detail but may use more memory and take longer to load."),
+                    value = Settings.get(name), default_value = spec.default,
+                    value_min = spec.min, value_max = spec.max,
+                    value_step = spec.step, value_hold_step = spec.step * 4,
+                    precision = "%d",
+                    callback = function(spin)
+                        G_reader_settings:saveSetting("offlinemap_" .. name, spin.value)
+                        if menu then menu:updateItems() end
+                    end,
+                })
+            end,
+        }
+    end
+    return {text=_("Offline maps"), sorting_hint="setting", sub_item_table=items}
+end
+
+return Settings

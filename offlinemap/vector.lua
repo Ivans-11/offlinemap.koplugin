@@ -1,8 +1,9 @@
 -- Bounded MVT decoder and a basic grayscale style. KOReader renders the SVG.
 -- No external styles, fonts or native map engine are required.
 local _ = require("offlinemap/i18n")
+local Settings = require("offlinemap/settings")
 local Vector = {}
-local MAX_BYTES, MAX_FEATURES, MAX_POINTS = 4 * 1024 * 1024, 4000, 30000
+local MAX_BYTES = 4 * 1024 * 1024
 
 local function check(condition, message, ...)
     if not condition then error(_.format(message, ...), 0) end
@@ -99,7 +100,7 @@ local function geometry(data, kind, extent, size, budget, points_only)
         local command = varint(r)
         local op, count = command % 8, math.floor(command / 8)
         check(count > 0 or op == 7, "Invalid geometry command count.")
-        check(count <= MAX_POINTS, "Tile exceeds the 30,000 vertex limit.")
+        check(count <= budget.max_points, "Tile exceeds the vertex limit (%d).", budget.max_points)
         if op == 7 then
             check(kind == 3, "Polygon closing command used on non-polygon geometry.")
             -- Legacy MVT producers repeat ClosePath or give it a zero count.
@@ -120,7 +121,7 @@ local function geometry(data, kind, extent, size, budget, points_only)
                 check(kind ~= 1 and open, "Line command without a valid starting point.")
             end
             budget.points = budget.points + count
-            check(budget.points <= MAX_POINTS, "Tile exceeds the 30,000 vertex limit.")
+            check(budget.points <= budget.max_points, "Tile exceeds the vertex limit (%d).", budget.max_points)
             for i = 1, count do
                 x, y = x + delta(r), y + delta(r)
                 check(math.abs(x) <= extent * 16 and math.abs(y) <= extent * 16, "Geometry coordinates exceed the supported tile buffer.")
@@ -243,8 +244,8 @@ end
 function Vector.toSVG(data, size, language, zoom)
     language = language or "en"
     local groups, labels = { {}, {}, {} }, {}
-    local budget = { points = 0 }
-    eachFeature(data, MAX_FEATURES, function(name, extent, kind, commands, tags, keys, values)
+    local budget = { points = 0, max_points = Settings.get("vertices") }
+    eachFeature(data, Settings.get("features"), function(name, extent, kind, commands, tags, keys, values)
         if kind == 0 then return end
         local path, anchor = geometry(commands, kind, extent, size, budget)
         if path ~= "" then
@@ -277,7 +278,8 @@ function Vector.toSVG(data, size, language, zoom)
 end
 -- Extract point names once for the search index, without rendering geometry.
 function Vector.places(data)
-    local places, budget = {}, { points = 0 }
+    -- Search has its own fixed budget so rendering settings do not invalidate the index.
+    local places, budget = {}, { points = 0, max_points = 40000 }
     eachFeature(data, 65536, function(layer, extent, kind, commands, tags, keys, values)
         if kind ~= 1 then return end
         local r, names, first = reader(tags), {}, nil

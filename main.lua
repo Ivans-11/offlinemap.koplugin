@@ -8,6 +8,7 @@ local logger = require("logger")
 
 local OfflineMap = WidgetContainer:extend{ name = "offlinemap", is_doc_only = false }
 function OfflineMap:init()
+    self.ui.menu:registerToMainMenu(self)
     if DocumentRegistry.known_providers[self.name] then return end
     DocumentRegistry:addProvider("mbtiles", "application/x-mbtiles", {
         provider = self.name,
@@ -23,6 +24,9 @@ function OfflineMap:init()
         -- while interactive opening still goes through this plugin.
         new = function(_, config) return require("offlinemap/document"):new(config) end,
     })
+end
+function OfflineMap:addToMainMenu(menu_items)
+    menu_items.offlinemap = require("offlinemap/settings").menu()
 end
 function OfflineMap:openFile(file)
     if not file then return end

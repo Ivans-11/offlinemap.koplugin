@@ -61,6 +61,12 @@ with tempfile.TemporaryDirectory(prefix="offlinemap-tests-") as temp:
         layer += field(4, field(1, names[1].encode()))
         return field(3, layer)
 
+    (out / "feature-limit.pbf").write_bytes(field(3, field(2, b"") * 8001))
+    for count in (40000, 40001):
+        geometry = varint(count * 8 + 1) + b"\0\0" * count
+        (out / f"vertices-{count}.pbf").write_bytes(
+            field(3, field(2, field(3, 1) + field(4, geometry))))
+
     (out / "labels.pbf").write_bytes(named_layer("poi", [(128, 128), (1, 1)])
                                     + named_layer("place", [(128, 128), (128, 200)]))
     (out / "bad-labels.pbf").write_bytes(named_layer("place", [(128, 128)], bad_index=True))

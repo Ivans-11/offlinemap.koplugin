@@ -36,6 +36,18 @@ function OfflineMap:openFile(file, map_id)
     if not file then return end
     local provider, model, viewer
     local ok, err = pcall(function()
+        if not Source.ready(file) then
+            local Trapper = require("ui/trapper")
+            Trapper:wrap(function()
+                local completed, prepared, reason = Trapper:dismissableRunInSubprocess(function()
+                    return pcall(Source.prepare, file)
+                end, _("Preparing map… This is only needed when the file changes.\nTap or press Back to cancel."))
+                if not completed then return end
+                if prepared then self:openFile(file, map_id)
+                else UIManager:show(InfoMessage:new{ text = _.format("Cannot open map:\n%s", tostring(reason)) }) end
+            end)
+            return
+        end
         if map_id == nil then
             local maps = Source.list(file)
             if maps and #maps > 1 then
@@ -91,6 +103,6 @@ function OfflineMap:openFile(file, map_id)
         UIManager:show(InfoMessage:new{ text = _.format("Cannot open map:\n%s", tostring(err)) })
         return
     end
-    UIManager:show(viewer)
+    if viewer then UIManager:show(viewer) end
 end
 return OfflineMap

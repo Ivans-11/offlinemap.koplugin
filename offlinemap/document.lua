@@ -7,11 +7,11 @@ local Document = {}
 Document.__index = Document
 
 function Document:new(config)
-    return setmetatable({ file = config.file, map = Source.open(config.file) }, self)
+    return setmetatable({ file = config.file, map = Source.ready(config.file) and Source.open(config.file) or nil }, self)
 end
 
 function Document:getProps()
-    return { title = self.map:info().name }
+    return { title = self.map and self.map:info().name or self.file:match("([^/]+)$") }
 end
 
 function Document:getPageCount()
@@ -19,7 +19,7 @@ function Document:getPageCount()
 end
 
 function Document:getCoverPageImage()
-    if not Renderer.supports(self.map:info()) then return nil end
+    if not self.map or not Renderer.supports(self.map:info()) then return nil end
     local cover
     local ok, drawn = pcall(function()
         local BB = require("ffi/blitbuffer")
@@ -34,11 +34,11 @@ function Document:getCoverPageImage()
 end
 
 function Document:close()
-    if not self.map then return end
+    if self.closed then return end
     local Registry = require("document/documentregistry")
     if Registry:closeDocument(self.file) ~= 0 then return end
-    if self.model then self.model:close() else self.map:close() end
-    self.model, self.map = nil, nil
+    if self.model then self.model:close() elseif self.map then self.map:close() end
+    self.model, self.map, self.closed = nil, nil, true
 end
 
 return Document

@@ -51,7 +51,7 @@ function Renderer.dimensions(data)
     end
 end
 function Renderer.supports(info)
-    return info.format == "image" or info.format == "png" or info.format == "jpeg" or info.format == "webp"
+    return info.format == "osm" or info.format == "image" or info.format == "png" or info.format == "jpeg" or info.format == "webp"
         or info.format == "pbf" or info.format == "mvt"
 end
 function Renderer.new(info)
@@ -97,10 +97,15 @@ function Renderer:render(data, size, zoom, height)
         return require("offlinemap/rasterwarp").render(self,data,size)
     end
     height = height or size
-    if #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
-    local webp = data:sub(1, 4) == "RIFF"
+    if type(data) == "string" and #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
+    local webp = type(data) == "string" and data:sub(1, 4) == "RIFF"
     local labels
-    if self.vector then
+    if type(data) == "table" and data.vector_source then
+        local converted,svg,names = pcall(data.vector_source.toSVG,data.vector_source,data,size,_.locale():match("^[^_]+"))
+        if not converted then return nil, _.format("Vector tile decoding failed: %s",tostring(svg)) end
+        if not svg then return nil end
+        data,labels = svg,names
+    elseif self.vector then
         local converted, svg, names = pcall(require("offlinemap/vector").toSVG, data, size,
             _.locale():match("^[^_]+"), zoom)
         if not converted then return nil, _.format("Vector tile decoding failed: %s", tostring(svg)) end

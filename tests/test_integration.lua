@@ -25,12 +25,22 @@ test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }
     local registrations, viewer, records = 0, nil, {}
     function registry:addProvider(extension, mimetype, provider)
-        eq(mimetype, ({mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles",
+        eq(mimetype, ({osm="application/vnd.openstreetmap.data+xml", mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles",
             gemf="application/x-gemf", gpkg="application/geopackage+sqlite3"})[extension])
         registrations = registrations + 1
         self.known_providers[provider.provider] = provider
     end
+    local pending,cancel,fail=false,false,false
+    local source=require("offlinemap/mapsource")
     local stubs = {
+        ["offlinemap/mapsource"] = setmetatable({
+            ready=function(file) return not pending and source.ready(file) end,
+            prepare=function() if fail then error("import failed") end; pending=false end,
+        },{__index=source}),
+        ["ui/trapper"] = {
+            wrap=function(_,fn) fn() end,
+            dismissableRunInSubprocess=function(_,fn) if cancel then return false end; return true,fn() end,
+        },
         ["document/documentregistry"] = registry,
         ["ui/widget/container/widgetcontainer"] = {extend=function(_, class) return class end},
         ["docsettings"] = {open=function(_, file)
@@ -45,7 +55,7 @@ test("settings menu registration and independent per-map metadata", function()
         ["offlinemap/viewer"] = {new=function(_, config) return config end},
         ["ui/uimanager"] = {show=function(_, widget) viewer=widget end, close=function() end},
         ["ui/widget/menu"] = {new=function(_, config) return config end},
-        ["ui/widget/infomessage"] = {}, ["logger"] = {},
+        ["ui/widget/infomessage"] = {new=function(_,config) return config end}, ["logger"] = {warn=function() end},
         ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
     }
     local restore = T.stubModules(stubs)
@@ -53,7 +63,7 @@ test("settings menu registration and independent per-map metadata", function()
     local menu_registrations = 0
     plugin.ui = {menu={registerToMainMenu=function() menu_registrations=menu_registrations+1 end}}
     plugin:init(); plugin:init()
-    eq(registrations, 4); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
+    eq(registrations, 5); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
     local menu_items, global_settings = {}, {}
     local previous_settings = G_reader_settings
     G_reader_settings = {
@@ -70,6 +80,13 @@ test("settings menu registration and independent per-map metadata", function()
         eq(require("offlinemap/settings").get(key), spin.value)
     end
     G_reader_settings = previous_settings
+    -- Cancelling preparation opens no viewer; errors are reported; success resumes opening.
+    local before=viewer
+    pending,cancel=true,true
+    plugin:openFile(dir .. "/raster.pmtiles");eq(viewer,before)
+    cancel,fail=false,true
+    plugin:openFile(dir .. "/raster.pmtiles");assert(viewer.text:find("import failed",1,true))
+    fail=false
     plugin:openFile(dir .. "/raster.pmtiles")
     eq(viewer.model.provider.kind, "raster"); viewer.model:close()
     local document = registry.known_providers.offlinemap:new{file=dir .. "/raster.pmtiles"}

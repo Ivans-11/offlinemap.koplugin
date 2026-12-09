@@ -132,7 +132,7 @@ local function labelProperties(tags, keys, values, language)
         type(props.rank) == "number" and props.rank or 100
 end
 
-local function style(name, kind)
+function Vector.style(name, kind)
     if kind == 1 then return 'fill="#666"' end
     if kind == 2 then
         if name:find("water") then return 'fill="none" stroke="#999" stroke-width="1.5"' end
@@ -209,7 +209,7 @@ function Vector.toSVG(data, size, language, zoom)
         local path, anchor = geometry(commands, kind, extent, size, budget)
         if path ~= "" then
             local group = groups[4 - kind] -- areas, then lines, then points
-            group[#group + 1] = '<path ' .. style(name, kind) .. ' d="' .. path .. '"/>'
+            group[#group + 1] = '<path ' .. Vector.style(name, kind) .. ' d="' .. path .. '"/>'
         end
         local place = name == "place"
         local minzoom = place and 0 or (name == "poi" and 14 or 10)

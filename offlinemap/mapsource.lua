@@ -1,14 +1,16 @@
 -- Shared entry point; providers expose path, format, kind, zooms, start,
 -- info(), getTile(z,x,y), and close(). Searchable tile sources also provide
 -- eachTile(visit) (highest zoom first).
--- View coordinates are XYZ; tiles are encoded image/MVT bytes or RasterGrid requests.
+-- View coordinates are XYZ; tiles are encoded image/MVT bytes or on-demand raster/vector requests.
 -- Missing tiles return nil; returning false from visit stops iteration.
 -- Optional eachPlace(visit) supplies {text, names, lon, lat, z, tolerance} and
 -- returns a skipped-data count; search_id identifies the selected map for caching.
+-- Optional ready(path)/prepare(path) build a persistent cache before interactive opening.
 -- Multi-map containers additionally expose list(path): { {id, name}, ... }.
 -- open(path, id) selects a map; omitting id selects the first one for covers.
 local _ = require("offlinemap/i18n")
 local Source = { formats = {
+    {extension="osm", mimetype="application/vnd.openstreetmap.data+xml"},
     {extension="mbtiles", mimetype="application/x-mbtiles"},
     {extension="pmtiles", mimetype="application/vnd.pmtiles"},
     {extension="gemf", mimetype="application/x-gemf"},
@@ -23,6 +25,11 @@ local function provider(path)
     end
     error(_.format("Unsupported map file format: %s.", extension), 0)
 end
+function Source.ready(path)
+    local module = provider(path)
+    return not module.ready or module.ready(path)
+end
+function Source.prepare(path) return provider(path).prepare(path) end
 function Source.open(path, id) return provider(path).open(path, id) end
 function Source.list(path)
     local module = provider(path)

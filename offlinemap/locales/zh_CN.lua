@@ -1,4 +1,18 @@
 return {
+    ["Invalid or unsupported OSM XML."] = "OSM XML 文件无效或不受支持。",
+    ["OSM multipolygon has ambiguous rings."] = "OSM 多边形环的连接存在歧义。",
+    ["OSM multipolygon has incomplete rings."] = "OSM 多边形环不完整。",
+    ["OSM object exceeds the reference limit."] = "单个 OSM 对象超过 20,000 条引用限制。",
+    ["OSM exceeds the 250,000 object limit."] = "OSM 文件超过 250,000 个对象限制。",
+    ["OSM exceeds the 2,000,000 reference limit."] = "OSM 文件超过 2,000,000 条引用限制。",
+    ["OSM object exceeds the 256 tag limit."] = "单个 OSM 对象超过 256 个标签限制。",
+    ["OSM contains no usable coordinates."] = "OSM 文件中没有可用的坐标。",
+    ["OSM exceeds the 64 MiB file limit."] = "OSM 文件超过 64 MiB 大小限制。",
+    ["Map changed during preparation. Please try again."] = "处理期间地图文件发生变化，请重试。",
+    ["Open this OSM file once to prepare its map cache."] = "请先打开此 OSM 文件以生成地图缓存。",
+    ["Preparing map… This is only needed when the file changes.\nTap or press Back to cancel."] = "正在处理地图…仅在首次打开或文件变化后需要。\n点击或按返回键取消。",
+    ["Skipped incomplete or unsupported objects: %d"] = "已跳过不完整或不支持的对象：%d",
+
     ["GeoPackage has no image tile tables."] = "GeoPackage 中没有图片瓦片表。",
     ["Unsupported coordinate system: %s:%s."] = "暂不支持坐标系：%s:%s。",
     ["Invalid map coordinates."] = "地图坐标无效。",

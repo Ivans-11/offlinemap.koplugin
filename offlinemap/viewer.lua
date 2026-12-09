@@ -222,6 +222,9 @@ function Viewer:showInfo()
         local attribution = require("util").htmlToPlainText(info.attribution:sub(1, 1500))
         if attribution:find("%S") then text = text .. "\n\n" .. _.format("Attribution: %s", attribution) end
     end
+    if info.skipped and info.skipped>0 then
+        text=text.."\n\n".._.format("Skipped incomplete or unsupported objects: %d",info.skipped)
+    end
     if self.model.last_error then text = text .. "\n\n" .. _.format("Last error: %s", self.model.last_error:sub(1, 500)) end
     UIManager:show(InfoMessage:new{ text = text })
 end

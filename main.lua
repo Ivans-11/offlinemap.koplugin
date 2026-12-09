@@ -4,15 +4,16 @@ local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local DocumentRegistry = require("document/documentregistry")
 local DocSettings = require("docsettings")
+local Source = require("offlinemap/mapsource")
 local logger = require("logger")
 
 local OfflineMap = WidgetContainer:extend{ name = "offlinemap", is_doc_only = false }
 function OfflineMap:init()
     self.ui.menu:registerToMainMenu(self)
     if DocumentRegistry.known_providers[self.name] then return end
-    DocumentRegistry:addProvider("mbtiles", "application/x-mbtiles", {
+    local provider = {
         provider = self.name,
-        provider_name = _("Offline maps (MBTiles)"),
+        provider_name = _("Offline maps"),
         -- The extension registration makes files visible and supplies the
         -- default handler. 'order' routes opening to the plugin's openFile(),
         -- rather than constructing a ReaderUI document (KOReader v2026.07.1).
@@ -23,7 +24,10 @@ function OfflineMap:init()
         -- CoverBrowser and Book information use the Document interface,
         -- while interactive opening still goes through this plugin.
         new = function(_, config) return require("offlinemap/document"):new(config) end,
-    })
+    }
+    for _, format in ipairs(Source.formats) do
+        DocumentRegistry:addProvider(format.extension, format.mimetype, provider)
+    end
 end
 function OfflineMap:addToMainMenu(menu_items)
     menu_items.offlinemap = require("offlinemap/settings").menu()
@@ -32,7 +36,7 @@ function OfflineMap:openFile(file)
     if not file then return end
     local provider, model, viewer
     local ok, err = pcall(function()
-        provider = require("offlinemap/mbtiles").open(file)
+        provider = Source.open(file)
         local Renderer = require("offlinemap/renderer")
         if not Renderer.supports(provider:info()) then
             error(_.format("Unsupported tile format: %s.", provider.format), 0)

@@ -1,13 +1,13 @@
 -- Minimal document interface for KOReader's native metadata and cover cache.
 -- Interactive viewing remains handled by the auxiliary provider's openFile.
-local MBTiles = require("offlinemap/mbtiles")
+local Source = require("offlinemap/mapsource")
 local Model = require("offlinemap/model")
 local Renderer = require("offlinemap/renderer")
 local Document = {}
 Document.__index = Document
 
 function Document:new(config)
-    return setmetatable({ file = config.file, map = MBTiles.open(config.file) }, self)
+    return setmetatable({ file = config.file, map = Source.open(config.file) }, self)
 end
 
 function Document:getProps()

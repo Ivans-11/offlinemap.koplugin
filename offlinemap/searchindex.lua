@@ -19,7 +19,7 @@ local function build(db, path, stamp, lowercase)
             UNIQUE(place_id, lang, text));
         CREATE VIRTUAL TABLE names USING fts5(norm, content='aliases', content_rowid='id',
             tokenize='trigram case_sensitive 1');]])
-    local map = require("offlinemap/mbtiles").open(path)
+    local map = require("offlinemap/mapsource").open(path)
     local skipped = 0
     local ok, err = pcall(function()
         assert(map.kind == "vector", _("This map has no searchable place names."))

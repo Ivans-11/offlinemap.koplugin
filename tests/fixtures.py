@@ -1,0 +1,127 @@
+"""Synthetic fixtures: tile payloads, MBTiles databases and PMTiles v3 archives."""
+import gzip
+import shutil
+import sqlite3
+import struct
+from PIL import Image
+from make_demo import create as create_demo, varint, write_mbtiles, write_pmtiles, pmtiles_directory
+
+
+def field(number, value):
+    if isinstance(value, int):
+        return varint(number * 8) + varint(value)
+    return varint(number * 8 + 2) + varint(len(value)) + value
+
+
+def named_layer(name, points, bad_index=False, names=("Town & Lake", "湖边镇")):
+    layer = field(1, name.encode()) + field(5, 256) + field(15, 2)
+    for x, y in points:
+        tags = bytes([0, 9 if bad_index else 1, 1, 2])
+        geometry = varint(9) + varint(x * 2) + varint(y * 2)
+        layer += field(2, field(2, tags) + field(3, 1) + field(4, geometry))
+    layer += field(3, b"name") + field(3, b"name:zh")
+    # A numeric value before the strings must not shift the tag indices.
+    layer += field(4, field(5, 7)) + field(4, field(1, names[0].encode()))
+    layer += field(4, field(1, names[1].encode()))
+    return field(3, layer)
+
+
+def create_tiles(out):
+    images = [("lossy", "RGB", False), ("lossless", "RGB", True), ("alpha", "RGBA", False)]
+    for name, mode, lossless in images:
+        Image.new(mode, (256, 256), (64, 128, 192, 128) if mode == "RGBA" else (64, 128, 192)).save(
+            out / f"{name}.webp", lossless=lossless)
+    # MVT: water polygon with a hole, a buffered road, and two point features.
+    vector = bytes.fromhex(
+        "1a2f78020a05776174657212211803221d0928281ab0030000b003af03000f0978b7021a00c001c0010000bf010f288002"
+        "1a2378020a0e7472616e73706f72746174696f6e120c18022208092780020ad00400288002"
+        "1a1878020a03706f69120c1801220809505009e002e002288002")
+    (out / "tile.pbf").write_bytes(vector)
+    (out / "tile.gz").write_bytes(gzip.compress(vector))
+    (out / "oversized.gz").write_bytes(gzip.compress(b"x" * (4 * 1024 * 1024 + 1)))
+    (out / "feature-limit.pbf").write_bytes(field(3, field(2, b"") * 8001))
+    for count in (40000, 40001):
+        geometry = varint(count * 8 + 1) + b"\0\0" * count
+        (out / f"vertices-{count}.pbf").write_bytes(
+            field(3, field(2, field(3, 1) + field(4, geometry))))
+
+    (out / "labels.pbf").write_bytes(named_layer("poi", [(128, 128), (1, 1)])
+                                    + named_layer("place", [(128, 128), (128, 200)]))
+    (out / "bad-labels.pbf").write_bytes(named_layer("place", [(128, 128)], bad_index=True))
+
+
+def create_mbtiles(out):
+    # Storage variants reuse the demo grid; only their container layout differs.
+    create_demo(out / "xyz.mbtiles", image_format="JPEG")
+    with sqlite3.connect(out / "xyz.mbtiles") as db:
+        db.execute("UPDATE metadata SET value='xyz' WHERE name='scheme'")
+        db.execute("UPDATE tiles SET tile_row=-tile_row-1")
+        db.execute("UPDATE tiles SET tile_row=(1 << zoom_level)+tile_row")
+    shutil.copyfile(out / "tms.mbtiles", out / "normalized.mbtiles")
+    with sqlite3.connect(out / "normalized.mbtiles") as db:
+        db.executescript("""
+            ALTER TABLE tiles RENAME TO original;
+            CREATE TABLE images AS SELECT rowid AS tile_id, tile_data FROM original;
+            CREATE TABLE map AS SELECT zoom_level, tile_column, tile_row, rowid AS tile_id FROM original;
+            DROP TABLE original;
+            CREATE VIEW tiles AS SELECT zoom_level, tile_column, tile_row, tile_data
+                FROM map JOIN images USING (tile_id);
+        """)
+    for scheme in ("tms", "xyz"):
+        tiles = [(3, 2, 2, named_layer("poi", [(128, 128)])),
+                 (2, 1, 1, named_layer("place", [(64, 64)])),
+                 (1, 0, 0, named_layer("place", [(161, 160)])), (3, 3, 2, b"broken")]
+        write_mbtiles(out / f"search-{scheme}.mbtiles", [("format", "pbf"), ("scheme", scheme)],
+                      tiles, scheme=scheme)
+    # Exact matches arrive after 60 prefix matches; distance breaks ties.
+    points = [(f"Parkside {i}", i, 128) for i in range(60)]
+    points += [("Park", 230, 128), ("Park", 129, 128), ("South Park", 128, 128),
+               ('A "quoted" place', 128, 129)]
+    write_mbtiles(out / "ranked.mbtiles", [("format", "pbf"), ("scheme", "xyz")],
+                  [(8, x, y, named_layer("poi", [(128, 128)], names=(name, "公园")))
+                   for name, x, y in points], scheme="xyz")
+    write_mbtiles(out / "sparse.mbtiles", [("format", "png"), ("center", "NaN,0,2"), ("bounds", "broken")],
+                  [(z, 1, 2**z-3, b"\x00\x01\xff\x00") for z in (2, 4)])
+    write_mbtiles(out / "empty.mbtiles", [("format", "png")], [])
+    write_mbtiles(out / "broken.mbtiles", [], [])
+    with sqlite3.connect(out / "broken.mbtiles") as db:
+        db.execute("DROP TABLE tiles")
+    (out / "invalid.mbtiles").write_bytes(b"not a sqlite database")
+
+
+def create_pmtiles(out):
+    metadata = {"name": "Test map", "attribution": "Test source"}
+    with sqlite3.connect(out / "tms.mbtiles") as db:
+        png = db.execute("SELECT tile_data FROM tiles LIMIT 1").fetchone()[0]
+    write_pmtiles(out / "raster.pmtiles", [(0, 1, png), (3, 4, png), (20, 1, png)], metadata=metadata)
+    write_pmtiles(out / "leaf.pmtiles", [(0, 1, png), (3, 4, png), (20, 1, png)], leaf=True, compressed=True, metadata=metadata)
+    write_pmtiles(out / "hilbert.pmtiles", [(i, 1, str(i).encode()) for i in range(21)], metadata=metadata)
+    last_id = (4**23 - 1) // 3 - 1
+    write_pmtiles(out / "large-id.pmtiles", [(last_id, 1, png)], minzoom=22, maxzoom=22, metadata=metadata)
+    write_pmtiles(out / "search.pmtiles", [(0, 1, named_layer("place", [(128, 128)])),
+                                          (13, 1, named_layer("poi", [(128, 128)]))],
+                  compressed=True, leaf=True, tile_type=1, metadata=metadata)
+    for name, offset, replacement in [("version", 7, b"\2"), ("compression", 97, b"\3"),
+                                      ("offset", 8, b"\xff" * 8), ("bad-directory", 127, b"\xff" * 8)]:
+        broken = bytearray((out / "raster.pmtiles").read_bytes())
+        broken[offset:offset+len(replacement)] = replacement
+        (out / (name + ".pmtiles")).write_bytes(broken)
+    (out / "truncated.pmtiles").write_bytes((out / "raster.pmtiles").read_bytes()[:-1])
+    # A root pointer cycling back to the same leaf must terminate at the depth limit.
+    cycle = pmtiles_directory([(0, 0, 0, 5)])
+    assert len(cycle) == 5
+    broken = bytearray((out / "raster.pmtiles").read_bytes()[:127])
+    struct.pack_into('<8Q', broken, 8, 127, 5, 132, 0, 132, 5, 137, 0)
+    (out / "cycle.pmtiles").write_bytes(broken + cycle + cycle)
+    broken = bytearray((out / "leaf.pmtiles").read_bytes())
+    broken[127] = 0
+    (out / "bad-gzip.pmtiles").write_bytes(broken)
+
+
+def create(out):
+    create_demo(out / "tms.mbtiles")
+    create_demo(out / "demo.pmtiles")
+    create_tiles(out)
+    create_mbtiles(out)
+    create_pmtiles(out)
+    (out / "cache" / "offlinemap").mkdir(parents=True)

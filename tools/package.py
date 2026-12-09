@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the plugin ZIP, demo map, checksums and CHANGELOG release notes."""
+"""Build the plugin ZIP, demo maps, checksums and CHANGELOG release notes."""
 import argparse
 import hashlib
 import re
@@ -47,12 +47,13 @@ if __name__ == "__main__":
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, path.read_bytes())
     with tempfile.TemporaryDirectory(prefix="demo-", dir=dist) as temp:
-        demo = Path(temp) / "demo.mbtiles"
-        create(demo)
-        demo.replace(dist / "demo.mbtiles")
+        for name in ("demo.mbtiles", "demo.pmtiles"):
+            demo = Path(temp) / name
+            create(demo)
+            demo.replace(dist / name)
     (dist / "release-notes.md").write_text(notes + "\n", encoding="utf-8")
     (dist / "SHA256SUMS").write_text("".join(
         f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n"
-        for asset in (output, dist / "demo.mbtiles")
+        for asset in (output, dist / "demo.mbtiles", dist / "demo.pmtiles")
     ))
     print(output)

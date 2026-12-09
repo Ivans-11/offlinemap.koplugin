@@ -1,0 +1,174 @@
+local T = ...
+local test, eq, near, dir = T.test, T.eq, T.near, T.dir
+local I18n = require("offlinemap/i18n")
+local MBTiles = require("offlinemap/mbtiles")
+local Model = require("offlinemap/model")
+local Renderer = require("offlinemap/renderer")
+
+test("locale catalogs support extension and fall back to English", function()
+    local locale, previous_settings = nil, G_reader_settings
+    G_reader_settings = {readSetting=function() return locale end}
+    for _, lang in ipairs({"zh_CN", "zh-Hant-TW"}) do
+        locale = lang; eq(I18n("Close"), "退出")
+    end
+    -- Simulate adding a future catalog, without shipping another language.
+    package.preload["offlinemap/locales/es"] = function() return {Close="Cerrar"} end
+    package.preload["offlinemap/locales/es_MX"] = function() return {Info="Información"} end
+    locale = "es-MX"
+    eq(I18n("Info"), "Información")
+    eq(I18n("Close"), "Cerrar")
+    eq(I18n("Back"), "Back")
+    package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
+    G_reader_settings = previous_settings
+end)
+test("settings menu registration and independent per-map metadata", function()
+    local registry = { known_providers = {} }
+    local registrations, viewer, records = 0, nil, {}
+    function registry:addProvider(extension, mimetype, provider)
+        eq(mimetype, ({mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles"})[extension])
+        registrations = registrations + 1
+        self.known_providers[provider.provider] = provider
+    end
+    local stubs = {
+        ["document/documentregistry"] = registry,
+        ["ui/widget/container/widgetcontainer"] = {extend=function(_, class) return class end},
+        ["docsettings"] = {open=function(_, file)
+            records[file] = records[file] or {unrelated="keep"}
+            return {
+                readSetting=function(_, key) return records[file][key] end,
+                saveSetting=function(_, key, value) records[file][key]=value end,
+                flush=function() return dir end,
+            }
+        end},
+        ["offlinemap/renderer"] = {supports=Renderer.supports, new=function() return {} end},
+        ["offlinemap/viewer"] = {new=function(_, config) return config end},
+        ["ui/uimanager"] = {show=function(_, widget) viewer=widget end},
+        ["ui/widget/infomessage"] = {}, ["logger"] = {},
+        ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
+    }
+    local restore = T.stubModules(stubs)
+    local plugin = dofile("main.lua")
+    local menu_registrations = 0
+    plugin.ui = {menu={registerToMainMenu=function() menu_registrations=menu_registrations+1 end}}
+    plugin:init(); plugin:init()
+    eq(registrations, 2); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
+    local menu_items, global_settings = {}, {}
+    local previous_settings = G_reader_settings
+    G_reader_settings = {
+        readSetting=function(_, key) return global_settings[key] end,
+        saveSetting=function(_, key, value) global_settings[key]=value end,
+    }
+    plugin:addToMainMenu(menu_items)
+    for i, key in ipairs({"features", "vertices"}) do
+        local item = menu_items.offlinemap.sub_item_table[i]
+        item.callback()
+        local spin = viewer
+        spin.value = spin.value + spin.value_step
+        spin.callback(spin)
+        eq(require("offlinemap/settings").get(key), spin.value)
+    end
+    G_reader_settings = previous_settings
+    plugin:openFile(dir .. "/raster.pmtiles")
+    eq(viewer.model.provider.kind, "raster"); viewer.model:close()
+    local document = registry.known_providers.offlinemap:new{file=dir .. "/raster.pmtiles"}
+    eq(document:getProps().title, "Test map"); document.map:close()
+    local provider = registry.known_providers.offlinemap
+    assert(provider.order and not provider.callback) -- KOReader dispatches to plugin:openFile
+    eq(provider.enabled_func("book.epub"), false) -- no generic/duplicate Open with entry
+    local a, b = dir .. "/tms.mbtiles", dir .. "/xyz.mbtiles"
+    plugin:openFile(a)
+    viewer.model:zoom(1); viewer.model:pan(64, 32)
+    local state_a = viewer.model:state()
+    local favorite = {name="A", z=state_a.z, x=state_a.x, y=state_a.y}
+    assert(viewer.on_save(state_a, {favorite})); viewer.model:close()
+    plugin:openFile(b)
+    eq(viewer.model.z, 2) -- does not inherit A's zoom or position
+    eq(#viewer.favorites, 0)
+    viewer.model:pan(-64, -32)
+    local state_b = viewer.model:state()
+    assert(viewer.on_save(state_b)); viewer.model:close()
+    for file, state in pairs({[a]=state_a, [b]=state_b}) do
+        plugin:openFile(file)
+        eq(viewer.model.z, state.z); near(viewer.model.x, state.x); near(viewer.model.y, state.y)
+        eq(records[file].unrelated, "keep")
+        eq(#viewer.favorites, file == a and 1 or 0)
+        if file == a then eq(viewer.favorites[1].name, "A"); near(viewer.favorites[1].x, state.x) end
+        viewer.model:close()
+    end
+    restore()
+end)
+test("viewer keys and rotation preserve map state and toolbar navigation", function()
+    local widget = {}
+    function widget:extend(config) return setmetatable(config or {}, {__index=self}) end
+    function widget:new(config) return self:extend(config) end
+    function widget:free() end
+    local width, height, rotation, browser_layouts = 600, 800, 0, 0
+    local device = {
+        hasKeys=function() return true end,
+        screen={getWidth=function() return width end, getHeight=function() return height end,
+            scaleBySize=function(_, size) return size end,
+            getRotationMode=function() return rotation end,
+            setRotationMode=function(_, mode) rotation=mode; width,height=height,width end},
+        input={group={Back={"Back"}, PgBack={"LPgBack", "RPgBack"}, PgFwd={"LPgFwd", "RPgFwd"}}},
+    }
+    local closed, focused = false, false
+    local buttons = widget:extend{
+        layout={}, selected={x=3,y=1}, FORCED_FOCUS=4,
+        getSize=function() return {h=50} end,
+        handleEvent=function(_, event) if event.name == "Unfocus" then focused=false end end,
+        refocusWidget=function() focused=true end,
+    }
+    local stubs = {
+        ["device"]=device, ["ui/event"]={new=function(_, name) return {name=name} end},
+        ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end},
+        ["ui/widget/buttontable"]=buttons, ["ffi/blitbuffer"]={}, ["ui/font"]={}, ["logger"]={},
+        ["ui/widget/container/framecontainer"]=widget:extend{getSize=function() return {w=50,h=100} end},
+        ["apps/filemanager/filemanager"]={instance={reinit=function() browser_layouts=browser_layouts+1 end}},
+    }
+    for _, name in ipairs({"ui/widget/container/inputcontainer", "ui/widget/widget", "ui/geometry",
+        "ui/gesturerange", "ui/widget/textwidget", "ui/widget/verticalgroup", "ui/widget/overlapgroup", "ui/widget/infomessage"}) do
+        stubs[name] = widget
+    end
+    local restore = T.stubModules(stubs)
+    local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
+    local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
+    viewer:init()
+    local function key(name)
+        local binding = viewer.key_events[name]
+        assert(viewer["on" .. (binding.event or name)](viewer, binding.args))
+    end
+    local start = model:state()
+    local r = viewer.zoom_region
+    viewer:onMapDoubleTap(nil, {pos={x=r.x+5,y=r.y+5}}); eq(model.z, start.z)
+    viewer:onMapPan(nil, {start_pos={x=r.x+5,y=r.y+5},relative={x=-100,y=0}})
+    viewer:onMapPanRelease(); near(model.x, start.x)
+    viewer:onMapSwipe(nil, {pos={x=r.x+5,y=r.y+5},direction="west"}); near(model.x, start.x)
+    -- Model tests cover navigation history; here check the controls reach it.
+    key("MapRight"); assert(model.x > start.x)
+    viewer.buttons.buttons[1][1].callback(); near(model.x, start.x)
+    viewer.buttons.buttons[1][2].callback(); assert(model.x > start.x)
+    key("ZoomIn"); eq(model.z, start.z+1)
+    key("ZoomOut"); eq(model.z, start.z)
+    key("MapControls"); assert(focused and viewer.buttons.key_events_enabled)
+    model:reset()
+    local state = model:state()
+    model:pan(64, 0); model:back() -- leave a forward step for rotation
+    viewer.pan = {x=100,y=50} -- discard a drag begun in the old orientation
+    viewer:onSetRotationMode(1)
+    eq(viewer.dimen.w, width); eq(viewer.dimen.h, height)
+    near(model.x, state.x); near(model.y, state.y); eq(model.z, state.z)
+    assert(focused and not closed)
+    viewer:onMapPanRelease(); near(model.x, state.x); near(model.y, state.y)
+    assert(viewer.buttons.buttons[1][2].enabled_func())
+    viewer.buttons.buttons[1][2].callback(); near(model.x, state.x+64/256)
+    viewer.buttons.buttons[1][1].callback()
+    -- Double-tap offsets must use the rotated canvas dimensions.
+    viewer:onMapDoubleTap(nil, {pos={x=width/2+64, y=viewer.canvas.dimen.h/2-32}})
+    eq(model.z, state.z+1)
+    near(model.x, (state.x+64/256)*2); near(model.y, (state.y-32/256)*2)
+    eq(browser_layouts, 1)
+    key("MapBack"); assert(not focused and not viewer.buttons.key_events_enabled and not closed)
+    key("MapBack"); assert(closed)
+    model:close()
+    restore()
+end)

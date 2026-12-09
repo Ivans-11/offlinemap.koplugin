@@ -145,6 +145,10 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
     local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
     viewer:init()
+    assert(not viewer.buttons.buttons[1][3].enabled)
+    local points = Model.new(require("offlinemap/mapsource").open(dir .. "/places.gpkg"), {})
+    local point_viewer = dofile("offlinemap/viewer.lua"):new{model=points}
+    point_viewer:init(); assert(point_viewer.buttons.buttons[1][3].enabled); points:close()
     local function key(name)
         local binding = viewer.key_events[name]
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))

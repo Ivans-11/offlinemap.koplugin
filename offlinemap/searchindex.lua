@@ -1,5 +1,5 @@
 local _ = require("offlinemap/i18n")
-local Geo = require("offlinemap/geo")
+local Source = require("offlinemap/mapsource")
 local SQ3 = require("lua-ljsqlite3/init")
 local Index = {}
 Index.__index = Index
@@ -9,7 +9,7 @@ local function signature(path)
     return table.concat({ 2, attr.size, attr.modification, attr.change }, ":")
 end
 
-local function build(db, path, stamp, lowercase)
+local function build(db, path, stamp, lowercase, map_id)
     db:exec([[PRAGMA journal_mode=MEMORY; PRAGMA cache_size=-1024;
         BEGIN;
         CREATE TABLE metadata (signature TEXT, skipped INTEGER);
@@ -19,36 +19,29 @@ local function build(db, path, stamp, lowercase)
             UNIQUE(place_id, lang, text));
         CREATE VIRTUAL TABLE names USING fts5(norm, content='aliases', content_rowid='id',
             tokenize='trigram case_sensitive 1');]])
-    local map = require("offlinemap/mapsource").open(path)
+    local map = Source.open(path,map_id)
     local skipped = 0
     local ok, err = pcall(function()
-        assert(map.kind == "vector", _("This map has no searchable place names."))
-        local Vector = require("offlinemap/vector")
+        assert(Source.searchable(map), _("This map has no searchable place names."))
         local existing = db:prepare([[SELECT id FROM places WHERE name=? AND lon BETWEEN ? AND ?
             AND lat BETWEEN ? AND ? ORDER BY id LIMIT 1]])
         local place = db:prepare("INSERT INTO places(id,name,lon,lat,z) VALUES(?,?,?,?,?)")
         local alias = db:prepare("INSERT OR IGNORE INTO aliases(place_id,lang,text,norm) VALUES(?,?,?,?)")
         local next_id = 0
-        map:eachTile(function(z, x, y, data)
-            local decoded, points = pcall(Vector.places, data)
-            if not decoded then skipped = skipped + 1; return end
-            for _, point in ipairs(points) do
-                local lon, lat = Geo.unproject(x + point.x, y + point.y, z)
-                -- Coarse zooms quantize the same place to slightly different coordinates.
-                -- Retain the detailed position encountered first, within one source grid unit.
-                local tolerance = math.max(0.001, 360 * point.precision / 2^z)
-                local row = existing:reset():bind(point.text, lon-tolerance, lon+tolerance,
-                    lat-tolerance, lat+tolerance):step()
-                local id = row and tonumber(row[1])
-                existing:reset()
-                if not id then
-                    next_id = next_id + 1
-                    id = next_id
-                    place:reset():bind(id, point.text, lon, lat, z):step()
-                end
-                for lang, text in pairs(point.names) do
-                    alias:reset():bind(id, lang, text, lowercase(text)):step()
-                end
+        skipped = Source.eachPlace(map,function(point)
+            local lon,lat,z = point.lon,point.lat,point.z
+            local tolerance = point.tolerance
+            local row = existing:reset():bind(point.text, lon-tolerance, lon+tolerance,
+                lat-tolerance, lat+tolerance):step()
+            local id = row and tonumber(row[1])
+            existing:reset()
+            if not id then
+                next_id = next_id + 1
+                id = next_id
+                place:reset():bind(id, point.text, lon, lat, z):step()
+            end
+            for lang, text in pairs(point.names) do
+                alias:reset():bind(id, lang, text, lowercase(text)):step()
             end
         end)
         existing:close(); place:close(); alias:close()
@@ -63,10 +56,10 @@ local function build(db, path, stamp, lowercase)
     return skipped
 end
 
-function Index.open(path, lowercase)
+function Index.open(path, lowercase, map_id)
     local directory = require("datastorage"):getDataDir() .. "/cache/offlinemap"
     require("util").makePath(directory)
-    local filename = directory .. "/" .. require("ffi/sha2").md5(path) .. ".sqlite3"
+    local filename = directory .. "/" .. require("ffi/sha2").md5(map_id == nil and path or path .. "\0" .. tostring(map_id)) .. ".sqlite3"
     local stamp = signature(path)
     local db, skipped
     local ready = pcall(function()
@@ -82,7 +75,7 @@ function Index.open(path, lowercase)
         os.remove(temporary)
         local ok, err = pcall(function()
             db = SQ3.open(temporary)
-            skipped = build(db, path, stamp, lowercase)
+            skipped = build(db, path, stamp, lowercase, map_id)
             db:close(); db = nil
             assert(os.rename(temporary, filename))
             db = SQ3.open(filename, "ro")

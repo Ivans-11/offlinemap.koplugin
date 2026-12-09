@@ -179,6 +179,37 @@ def create_gpkg(out):
             db.execute('UPDATE tiles SET zoom_level=7')
 
 
+def create_gpkg_places(out):
+    shutil.copyfile(out / 'region.gpkg', out / 'places.gpkg')
+    def point(x,y,srs=4326,big=False,z=False,envelope=False):
+        order = '>' if big else '<'
+        header = b'GP\x00' + bytes([(0 if big else 1) + (2 if envelope else 0)]) + struct.pack(order+'i',srs)
+        if envelope:
+            header += struct.pack(order+'4d',x,x,y,y)
+        return header + struct.pack(order+'BI',0 if big else 1,1001 if z else 1) + struct.pack(order+('3d' if z else '2d'),x,y,*([10] if z else []))
+    with sqlite3.connect(out / 'places.gpkg') as db:
+        db.execute('CREATE TABLE gpkg_geometry_columns (table_name TEXT,column_name TEXT,geometry_type_name TEXT,srs_id INTEGER,z INTEGER,m INTEGER)')
+        db.execute('CREATE TABLE "poi\"\"table" (id INTEGER PRIMARY KEY, geom BLOB, name TEXT, "name:zh" TEXT)')
+        db.execute('CREATE TABLE utm_places (id INTEGER PRIMARY KEY, geom BLOB, title TEXT)')
+        db.execute("INSERT INTO gpkg_spatial_ref_sys VALUES ('UTM',32631,'EPSG',32631,'unused in fixture',NULL)")
+        for table,srs in [('poi"table',4326),('utm_places',32631)]:
+            db.execute("INSERT INTO gpkg_contents(table_name,data_type,identifier,srs_id) VALUES (?,'features',?,?)", (table,table,srs))
+            db.execute("INSERT INTO gpkg_geometry_columns VALUES (?,'geom','POINT',?,2,0)",(table,srs))
+        db.executemany('INSERT INTO "poi\"\"table" VALUES (?,?,?,?)', [
+            (1,point(2.2945,48.8584), 'Tower', '铁塔'),
+            (2,point(2.5,48.8,big=True,z=True,envelope=True), 'Tower Garden','花园'),
+            (3,b'broken','Broken',None),
+            (4,point(1,1,srs=3857),'Wrong SRS',None),
+            (5,point(float('nan'),1),'Invalid',None),
+            (6,point(1,1),None,None),
+        ])
+        db.execute('INSERT INTO utm_places VALUES (1,?,?)',
+                   (point(448252.0013753649,5411954.909947274,32631),'UTM Tower'))
+        # Distinct base-map zoom sets exercise cache isolation and result zoom choice.
+        db.execute('DELETE FROM second WHERE zoom_level=8')
+        db.execute("DELETE FROM gpkg_tile_matrix WHERE table_name='second' AND zoom_level=8")
+
+
 def create(out):
     create_demo(out / "tms.mbtiles")
     for extension in ("pmtiles", "gemf", "gpkg"):
@@ -188,4 +219,5 @@ def create(out):
     create_pmtiles(out)
     create_gemf(out)
     create_gpkg(out)
+    create_gpkg_places(out)
     (out / "cache" / "offlinemap").mkdir(parents=True)

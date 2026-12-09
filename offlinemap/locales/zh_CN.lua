@@ -85,7 +85,7 @@ return {
     ["Search: %s"] = "搜索：%s",
     ["Searching… The first search may take longer.\nTap or press Back to cancel."] = "正在搜索…首次搜索可能需要较长时间。\n点击或按返回键取消。",
     ["No matching places found."] = "未找到匹配的地点。",
-    ["Some tiles could not be searched."] = "部分瓦片无法搜索。",
+    ["Some map data could not be searched."] = "部分地图数据无法搜索。",
     ["Showing the 50 best matches. Refine your search for more."] = "显示最匹配的 50 个结果，请输入更具体的名称缩小范围。",
     ["Map changed during search. Please try again."] = "搜索期间地图文件发生变化，请重试。",
     ["Map search failed."] = "地图搜索失败。",

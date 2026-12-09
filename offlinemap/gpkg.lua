@@ -86,6 +86,12 @@ function GPKG.open(path, layer)
         self.grid = Grid.new(self.crs, {minx=minx,miny=miny,maxx=maxx,maxy=maxy}, self.levels,
             function(level,x,y) return self:readTile(level,x,y) end)
         self.start, self.zooms = self.grid.start, self.grid.zooms
+        self.search_id = self.selected.id
+        -- Optional feature metadata must not prevent browsing a valid raster map.
+        local found,tables,skipped = pcall(require("offlinemap/gpkgplaces").tables,self.db)
+        self.point_tables = found and tables or {}
+        self.skipped_tables = found and skipped or 1
+        self.searchable = #self.point_tables > 0
     end)
     if not ok then self:close(); error(err, 0) end
     return self
@@ -97,6 +103,10 @@ function GPKG:readTile(level,x,y)
     local data = blob and ffi.string(blob[1], blob[2])
     self.tile_stmt:reset()
     return data
+end
+function GPKG:eachPlace(visit)
+    return self.skipped_tables + require("offlinemap/gpkgplaces").each(
+        self.db,self.point_tables,visit,self.zooms[#self.zooms])
 end
 function GPKG:info()
     return {name=self.selected.name, format=self.format, kind=self.kind, zooms=self.zooms}

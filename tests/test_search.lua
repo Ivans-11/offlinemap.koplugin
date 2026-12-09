@@ -55,3 +55,33 @@ test("search index reuse, invalidation, translations and ranking before limiting
     cached = Index.open(path, string.lower); assert(cached.reused); cached:close()
     restore()
 end)
+
+test("GeoPackage point names, coordinate transforms and per-map index reuse", function()
+    local restore = T.stubModules{
+        util={makePath=function() end}, datastorage={getDataDir=function() return dir end},
+        ["libs/libkoreader-lfs"]={attributes=function() return {size=1,modification=1,change=1} end},
+    }
+    local Source = require("offlinemap/mapsource")
+    local Search = require("offlinemap/search")
+    local path, center = dir .. "/places.gpkg", {lon=2.2945,lat=48.8584}
+    local map = Source.open(path,'region"map')
+    assert(Source.searchable(map)); map:close()
+    map = Source.open(dir .. "/region.gpkg")
+    assert(not Source.searchable(map)); map:close()
+    local found = Search.find(path,"tower","zh",string.lower,center,'region"map')
+    eq(#found.items,3); eq(found.items[1].text,"铁塔"); eq(found.items[2].text,"花园")
+    near(found.items[1].lon,center.lon); near(found.items[1].lat,center.lat)
+    eq(found.items[1].z,3); eq(found.skipped,3)
+    near(found.items[3].lon,center.lon); near(found.items[3].lat,center.lat)
+    local chinese = Search.find(path,"花园","en",string.lower,center,'region"map')
+    eq(#chinese.items,1); eq(chinese.items[1].text,"Tower Garden")
+    near(chinese.items[1].lon,2.5); near(chinese.items[1].lat,48.8)
+    local other = Search.find(path,"铁塔","zh",string.lower,center,"second")
+    eq(#other.items,1); eq(other.items[1].z,2)
+    local Places = require("offlinemap/gpkgplaces")
+    local each = Places.each
+    Places.each = function() error("unexpected feature scan") end
+    eq(#Search.find(path,"铁塔","zh",string.lower,center,'region"map').items,1)
+    Places.each = each
+    restore()
+end)

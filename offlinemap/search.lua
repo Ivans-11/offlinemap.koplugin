@@ -2,10 +2,10 @@ local _ = require("offlinemap/i18n")
 local Geo = require("offlinemap/geo")
 local Search = {}
 
-function Search.find(path, query, language, lowercase, center)
+function Search.find(path, query, language, lowercase, center, map_id)
     query = lowercase(query):match("^%s*(.-)%s*$")
     if query == "" then return { items = {}, skipped = 0, limited = false } end
-    local index = require("offlinemap/searchindex").open(path, lowercase)
+    local index = require("offlinemap/searchindex").open(path, lowercase, map_id)
     local ok, result = pcall(index.find, index, query, language, center.lon, center.lat)
     index:close()
     if not ok then error(result, 0) end
@@ -30,14 +30,14 @@ function Search.show(viewer)
                 if query == "" then return end
                 viewer.search_query = query
                 UIManager:close(dialog)
-                local path = viewer.model.provider.path
+                local path, map_id = viewer.model.provider.path, viewer.model.provider.search_id
                 local language = _.locale():match("^[^_]+")
                 local lon, lat = Geo.unproject(viewer.model.x, viewer.model.y, viewer.model.z)
                 local center = { lon = lon, lat = lat }
                 Trapper:wrap(function()
                     local completed, ok, result = Trapper:dismissableRunInSubprocess(function()
                         -- Open a separate read-only connection in the child process.
-                        return pcall(Search.find, path, query, language, require("util").stringLower, center)
+                        return pcall(Search.find, path, query, language, require("util").stringLower, center, map_id)
                     end, _("Searching… The first search may take longer.\nTap or press Back to cancel."))
                     if not completed or viewer.closed then return end
                     if not ok then
@@ -45,7 +45,7 @@ function Search.show(viewer)
                         UIManager:show(InfoMessage:new{ text = _("Map search failed.") })
                         return
                     end
-                    local note = result.skipped > 0 and _("Some tiles could not be searched.") or ""
+                    local note = result.skipped > 0 and _("Some map data could not be searched.") or ""
                     if #result.items == 0 then
                         UIManager:show(InfoMessage:new{ text = _("No matching places found.") .. "\n" .. note })
                         return

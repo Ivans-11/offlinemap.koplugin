@@ -51,7 +51,7 @@ function Viewer:init()
                 callback = function() self:onHistoryBack() end },
             { icon = "chevron.right", height = button_height, enabled_func = function() return #self.model.future > 0 end,
                 callback = function() self:onHistoryForward() end },
-            { icon = "appbar.search", height = button_height, enabled = self.model.provider.kind == "vector",
+            { icon = "appbar.search", height = button_height, enabled = require("offlinemap/mapsource").searchable(self.model.provider),
                 callback = function() require("offlinemap/search").show(self) end },
             { icon = "star.empty", height = button_height,
                 callback = function() require("offlinemap/favorites").show(self) end },

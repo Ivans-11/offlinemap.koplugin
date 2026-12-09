@@ -3,6 +3,8 @@
 -- eachTile(visit) (highest zoom first).
 -- View coordinates are XYZ; tiles are encoded image/MVT bytes or RasterGrid requests.
 -- Missing tiles return nil; returning false from visit stops iteration.
+-- Optional eachPlace(visit) supplies {text, names, lon, lat, z, tolerance} and
+-- returns a skipped-data count; search_id identifies the selected map for caching.
 -- Multi-map containers additionally expose list(path): { {id, name}, ... }.
 -- open(path, id) selects a map; omitting id selects the first one for covers.
 local _ = require("offlinemap/i18n")
@@ -25,5 +27,23 @@ function Source.open(path, id) return provider(path).open(path, id) end
 function Source.list(path)
     local module = provider(path)
     if module.list then return module.list(path) end
+end
+-- Normalize searchable content before it reaches the format-independent index.
+function Source.searchable(map) return map.kind == "vector" or map.searchable == true end
+function Source.eachPlace(map, visit)
+    if map.eachPlace then return map:eachPlace(visit) end
+    assert(map.kind == "vector", _("This map has no searchable place names."))
+    local Vector, Geo = require("offlinemap/vector"), require("offlinemap/geo")
+    local skipped = 0
+    map:eachTile(function(z,x,y,data)
+        local ok,points = pcall(Vector.places,data)
+        if not ok then skipped=skipped+1; return end
+        for _, point in ipairs(points) do
+            point.lon,point.lat = Geo.unproject(x+point.x,y+point.y,z)
+            point.z,point.tolerance = z,math.max(0.001,360*point.precision/2^z)
+            visit(point)
+        end
+    end)
+    return skipped
 end
 return Source

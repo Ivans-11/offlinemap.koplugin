@@ -39,6 +39,7 @@ local Viewer = InputContainer:extend{
     stop_events_propagation = true, disable_double_tap = false,
 }
 function Viewer:init()
+    self.pending_zoom = nil
     local width, height = Device.screen:getWidth(), Device.screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = width, h = height }
     self.refresh_count = 0
@@ -94,7 +95,15 @@ function Viewer:init()
         MapSwipe = { GestureRange:new{ ges = "swipe", range = range } },
         MapPan = { GestureRange:new{ ges = "pan", range = range } },
         MapPanRelease = { GestureRange:new{ ges = "pan_release", range = self.dimen } },
-        MapDoubleTap = { GestureRange:new{ ges = "double_tap", range = range } },
+        MapDoubleTap = { GestureRange:new{ ges = "double_tap", range = range }, event = "MapZoom", args = 1 },
+        MapSpread = { GestureRange:new{ ges = "spread", range = range }, event = "MapZoom", args = 1 },
+        MapPinch = { GestureRange:new{ ges = "pinch", range = range }, event = "MapZoom", args = -1 },
+        MapMultiPan = {
+            GestureRange:new{ ges = "inward_pan", range = self.dimen },
+            GestureRange:new{ ges = "outward_pan", range = self.dimen },
+            GestureRange:new{ ges = "two_finger_pan", range = self.dimen },
+        },
+        MapMultiPanRelease = { GestureRange:new{ ges = "two_finger_pan_release", range = self.dimen } },
     }
     if Device:hasKeys() then
         self.key_events = {
@@ -132,13 +141,29 @@ function Viewer:onZoom(delta)
     if self.model:zoom(delta) then self:refresh() end
     return true
 end
-function Viewer:onMapDoubleTap(_, ges)
+function Viewer:onMapZoom(delta, ges)
+    self.pan, self.pending_zoom = nil, nil
     if self:isZoomGesture(ges) then return true end
     local dimen = self.canvas.dimen
-    if self.model:zoom(1, ges.pos.x - dimen.x - dimen.w / 2,
-            ges.pos.y - dimen.y - dimen.h / 2) then
+    local pos = ges.start_pos or ges.pos -- Initial midpoint for both pinch and spread.
+    if pos.x < dimen.x or pos.x >= dimen.x + dimen.w
+        or pos.y < dimen.y or pos.y >= dimen.y + dimen.h then return true end
+    if self.model:zoom(delta, pos.x - dimen.x - dimen.w / 2,
+            pos.y - dimen.y - dimen.h / 2) then
         self:refresh()
     end
+    return true
+end
+function Viewer:onMapMultiPan(_, ges)
+    self.pan = nil
+    -- Slow gestures finish with two_finger_pan_release, not pinch/spread.
+    self.pending_zoom = ges.ges ~= "two_finger_pan" and ges or nil
+    return true
+end
+function Viewer:onMapMultiPanRelease()
+    local ges = self.pending_zoom
+    self.pan, self.pending_zoom = nil, nil
+    if ges then self:onMapZoom(ges.ges == "outward_pan" and 1 or -1, ges) end
     return true
 end
 function Viewer:isZoomGesture(ges)

@@ -139,7 +139,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     end
     local start = model:state()
     local r = viewer.zoom_region
-    viewer:onMapDoubleTap(nil, {pos={x=r.x+5,y=r.y+5}}); eq(model.z, start.z)
+    viewer:onMapZoom(1, {pos={x=r.x+5,y=r.y+5}}); eq(model.z, start.z)
     viewer:onMapPan(nil, {start_pos={x=r.x+5,y=r.y+5},relative={x=-100,y=0}})
     viewer:onMapPanRelease(); near(model.x, start.x)
     viewer:onMapSwipe(nil, {pos={x=r.x+5,y=r.y+5},direction="west"}); near(model.x, start.x)
@@ -163,9 +163,34 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     viewer.buttons.buttons[1][2].callback(); near(model.x, state.x+64/256)
     viewer.buttons.buttons[1][1].callback()
     -- Double-tap offsets must use the rotated canvas dimensions.
-    viewer:onMapDoubleTap(nil, {pos={x=width/2+64, y=viewer.canvas.dimen.h/2-32}})
+    viewer:onMapZoom(1, {pos={x=width/2+64, y=viewer.canvas.dimen.h/2-32}})
     eq(model.z, state.z+1)
     near(model.x, (state.x+64/256)*2); near(model.y, (state.y-32/256)*2)
+    -- Fast and slow two-finger gestures share the same center and zoom once.
+    model:reset()
+    local function gesture(name, ges)
+        local binding = viewer.ges_events[name]
+        ges.ges = ges.ges or binding[1].ges
+        viewer["on" .. (binding.event or name)](viewer, binding.args, ges)
+    end
+    local midpoint = {x=width/2+64, y=viewer.canvas.dimen.h/2-32}
+    local refreshes = viewer.refresh_count
+    gesture("MapMultiPan", {ges="outward_pan", pos=midpoint})
+    eq(viewer.refresh_count, refreshes)
+    gesture("MapSpread", {pos=midpoint})
+    gesture("MapMultiPanRelease", {}) -- must not apply the fast gesture twice
+    eq(model.z, state.z+1); eq(viewer.refresh_count, refreshes+1)
+    near(model.x, (state.x+64/256)*2); near(model.y, (state.y-32/256)*2)
+    gesture("MapPinch", {pos={x=width/2, y=viewer.canvas.dimen.h/2}})
+    eq(model.z, state.z)
+    model:reset()
+    viewer.pan = {x=100,y=50}
+    gesture("MapMultiPan", {ges="inward_pan", start_pos=midpoint, pos=midpoint})
+    eq(model.z, state.z)
+    gesture("MapMultiPanRelease", {})
+    viewer:onMapPanRelease() -- no leftover single-finger movement
+    eq(model.z, state.z-1)
+    near(model.x, (state.x+64/256)/2); near(model.y, (state.y-32/256)/2)
     eq(browser_layouts, 1)
     key("MapBack"); assert(not focused and not viewer.buttons.key_events_enabled and not closed)
     key("MapBack"); assert(closed)

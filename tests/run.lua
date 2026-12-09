@@ -37,7 +37,7 @@ function T.stubModules(stubs)
         for name in pairs(stubs) do package.loaded[name] = original[name] end
     end
 end
-for _, suite in ipairs({"sources", "core", "search", "integration"}) do
+for _, suite in ipairs({"sources", "core", "raster", "search", "integration"}) do
     assert(loadfile("tests/test_" .. suite .. ".lua"))(T)
 end
 print(string.format("Passed %d test groups; all plugin Lua files parse", T.total))

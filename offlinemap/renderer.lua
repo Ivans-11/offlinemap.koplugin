@@ -92,7 +92,11 @@ local function paintLabels(bb, labels, size)
     end
 end
 
-function Renderer:render(data, size, zoom)
+function Renderer:render(data, size, zoom, height)
+    if type(data) == "table" and data.raster_grid then
+        return require("offlinemap/rasterwarp").render(self,data,size)
+    end
+    height = height or size
     if #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
     local webp = data:sub(1, 4) == "RIFF"
     local labels
@@ -107,27 +111,27 @@ function Renderer:render(data, size, zoom)
             return nil, _("Invalid image tile, or dimensions exceed 1024 pixels.")
         end
     end
-    local ok, image = pcall(self.RenderImage.renderImageData, self.RenderImage, data, #data, false, size, size)
+    local ok, image = pcall(self.RenderImage.renderImageData, self.RenderImage, data, #data, false, size, height)
     if not ok or not image then return nil, _("Image decoding failed.") end
     -- Flatten alpha onto white and retain only one byte per pixel on KT2.
     local gray
     local converted, err = pcall(function()
         -- Retain ownership until scaling succeeds, including a nil result.
-        local scaled = self.RenderImage:scaleBlitBuffer(image, size, size, false)
+        local scaled = self.RenderImage:scaleBlitBuffer(image, size, height, false)
         assert(scaled, _("Image decoding failed."))
         if scaled ~= image then image:free(); image = scaled end
-        gray = self.BB.new(size, size, self.BB.TYPE_BB8)
+        gray = self.BB.new(size, height, self.BB.TYPE_BB8)
         gray:fill(self.BB.COLOR_WHITE)
         local kind = image:getType()
         if kind == self.BB.TYPE_BB8A or kind == self.BB.TYPE_BBRGB32 then
             if webp then
                 -- KOReader's libwebp decoder returns straight RGBA.
-                gray:alphablitFrom(image, 0, 0, 0, 0, size, size)
+                gray:alphablitFrom(image, 0, 0, 0, 0, size, height)
             else
-                gray:pmulalphablitFrom(image, 0, 0, 0, 0, size, size)
+                gray:pmulalphablitFrom(image, 0, 0, 0, 0, size, height)
             end
         else
-            gray:blitFrom(image, 0, 0, 0, 0, size, size)
+            gray:blitFrom(image, 0, 0, 0, 0, size, height)
         end
         if labels then paintLabels(gray, labels, size) end
     end)
@@ -136,6 +140,6 @@ function Renderer:render(data, size, zoom)
         if gray then gray:free() end
         return nil, tostring(err)
     end
-    return gray, nil, size * size
+    return gray, nil, size * height
 end
 return Renderer

@@ -50,10 +50,12 @@ test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archive
                 for y = 0, 2^z - 1 do eq(map:getTile(z,x,y), mb:getTile(z,x,y)) end
             end
         end
-        local count, previous = 0, math.huge
-        map:eachTile(function(z) assert(z <= previous); previous=z; count=count+1 end)
-        eq(count, 84)
-        count=0; map:eachTile(function() count=count+1; return false end); eq(count, 1)
+        if map.eachTile then
+            local count, previous = 0, math.huge
+            map:eachTile(function(z) assert(z <= previous); previous=z; count=count+1 end)
+            eq(count, 84)
+            count=0; map:eachTile(function() count=count+1; return false end); eq(count, 1)
+        end
         map:close(); map:close()
     end
     mb:close()
@@ -116,12 +118,21 @@ test("GeoPackage local grids map source levels to XYZ and reject unsupported pro
     eq(map.start.z, 2); near(map.start.x, 1.5); near(map.start.y, 1.5)
     local data = map:getTile(2,1,1)
     assert(data); eq(map:getTile(3,2,2), data); eq(map:getTile(2,0,0), nil)
-    local count = 0
-    map:eachTile(function(z,x,y,tile) eq(map:getTile(z,x,y),tile); count=count+1 end); eq(count,2)
     assert(not pcall(map.db.exec, map.db, 'DELETE FROM "region""map"'))
     map:close()
     map = Source.open(path, "second"); eq(map:getTile(2,1,1),data); map:close()
-    for _, name in ipairs({"projection", "unaligned"}) do
-        assert(not pcall(Source.open, dir .. "/" .. name .. ".gpkg"))
+    assert(not pcall(Source.open, dir .. "/projection.gpkg"))
+    map = Source.open(dir .. "/unaligned.gpkg")
+    assert(map:getTile(2,1,1).raster_grid); map:close()
+    for _, name in ipairs({"geographic", "utm"}) do
+        map = Source.open(dir .. "/" .. name .. ".gpkg")
+        local start = map.start
+        local request = map:getTile(start.z,math.floor(start.x),math.floor(start.y))
+        assert(request.raster_grid); eq(request.level.level,7)
+        local mapper = map.grid:mapper(request,256)
+        local x,y = mapper(math.floor(start.x%1*256),math.floor(start.y%1*256))
+        eq(x,0); eq(y,0)
+        assert(map:readTile(request.level,x,y))
+        map:close()
     end
 end)

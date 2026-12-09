@@ -1,6 +1,7 @@
 -- Shared entry point; providers expose path, format, kind, zooms, start,
--- info(), getTile(z,x,y), eachTile(visit) (highest zoom first), and close().
--- Coordinates are XYZ and tiles are encoded image/MVT bytes.
+-- info(), getTile(z,x,y), and close(). Searchable tile sources also provide
+-- eachTile(visit) (highest zoom first).
+-- View coordinates are XYZ; tiles are encoded image/MVT bytes or RasterGrid requests.
 -- Missing tiles return nil; returning false from visit stops iteration.
 -- Multi-map containers additionally expose list(path): { {id, name}, ... }.
 -- open(path, id) selects a map; omitting id selects the first one for covers.

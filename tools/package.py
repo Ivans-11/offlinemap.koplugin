@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Build the plugin ZIP, demo maps, checksums and CHANGELOG release notes."""
+"""Build the plugin ZIP, checksums and CHANGELOG release notes."""
 import argparse
 import hashlib
 import re
 from pathlib import Path
-import tempfile
 import zipfile
-from make_demo import create
 
 
 def extract_notes(changelog, version):
@@ -46,14 +44,8 @@ if __name__ == "__main__":
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, path.read_bytes())
-    with tempfile.TemporaryDirectory(prefix="demo-", dir=dist) as temp:
-        for name in ("demo.mbtiles", "demo.pmtiles", "demo.gemf", "demo.gpkg"):
-            demo = Path(temp) / name
-            create(demo)
-            demo.replace(dist / name)
     (dist / "release-notes.md").write_text(notes + "\n", encoding="utf-8")
-    (dist / "SHA256SUMS").write_text("".join(
-        f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n"
-        for asset in (output, dist / "demo.mbtiles", dist / "demo.pmtiles", dist / "demo.gemf", dist / "demo.gpkg")
-    ))
+    (dist / "SHA256SUMS").write_text(
+        f"{hashlib.sha256(output.read_bytes()).hexdigest()}  {output.name}\n"
+    )
     print(output)

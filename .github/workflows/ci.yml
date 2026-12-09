@@ -70,10 +70,6 @@ jobs:
           name: offline-maps-${{ github.sha }}
           path: |
             dist/*.zip
-            dist/demo.mbtiles
-            dist/demo.pmtiles
-            dist/demo.gemf
-            dist/demo.gpkg
             dist/SHA256SUMS
             dist/release-notes.md
           if-no-files-found: error
@@ -102,7 +98,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/*.zip dist/demo.mbtiles dist/demo.pmtiles dist/demo.gemf dist/demo.gpkg dist/SHA256SUMS \
+            dist/*.zip dist/SHA256SUMS \
             --verify-tag \
             --title "KOReader Offline Maps $GITHUB_REF_NAME" \
             --notes-file dist/release-notes.md

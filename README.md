@@ -14,8 +14,6 @@ Compatible with KOReader v2026.07.1.
 2. Restart KOReader.
 3. Copy your `.mbtiles` files to the device, then open one in KOReader's file browser.
 
-The included `demo.mbtiles` is a test grid, not a geographic map.
-
 ## Use
 
 - **Swipe or drag and release** to pan. Use **+ / −** at the lower right to zoom, or double-tap a location to center it and zoom in.

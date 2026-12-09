@@ -158,11 +158,25 @@ def create_gpkg(out):
         db.execute("INSERT INTO gpkg_tile_matrix_set SELECT 'second',srs_id,min_x,min_y,max_x,max_y FROM gpkg_tile_matrix_set")
         db.execute("INSERT INTO gpkg_tile_matrix SELECT 'second',zoom_level,matrix_width,matrix_height,"
                    'tile_width,tile_height,pixel_x_size,pixel_y_size FROM gpkg_tile_matrix')
-    for name, sql in [('projection', 'UPDATE gpkg_spatial_ref_sys SET organization_coordsys_id=4326 WHERE srs_id=3857'),
+    for name, sql in [('projection', 'UPDATE gpkg_spatial_ref_sys SET organization_coordsys_id=27700 WHERE srs_id=3857'),
                       ('unaligned', 'UPDATE gpkg_tile_matrix_set SET min_x=min_x+1000,max_x=max_x+1000')]:
         shutil.copyfile(out / 'region.gpkg', out / f'{name}.gpkg')
         with sqlite3.connect(out / f'{name}.gpkg') as db:
             db.execute(sql)
+
+    # Geographic and WGS84 UTM matrices use source-specific level numbers.
+    for name, code, origin, pixel, shape in [
+        ("geographic", 4326, (-180, 90), 360/512, (2,1)),
+        ("utm", 32631, (440000, 5420000), 10, (2,2)),
+    ]:
+        write_gpkg(out / f"{name}.gpkg", [(0,x,y,png) for x in range(shape[0]) for y in range(shape[1])], name)
+        with sqlite3.connect(out / f"{name}.gpkg") as db:
+            db.execute('UPDATE gpkg_spatial_ref_sys SET organization_coordsys_id=? WHERE srs_id=3857', (code,))
+            db.execute('UPDATE gpkg_tile_matrix_set SET min_x=?,min_y=?,max_x=?,max_y=?',
+                       (origin[0],origin[1]-shape[1]*256*pixel,origin[0]+shape[0]*256*pixel,origin[1]))
+            db.execute('UPDATE gpkg_tile_matrix SET zoom_level=7,matrix_width=?,matrix_height=?,pixel_x_size=?,pixel_y_size=?',
+                       (*shape,pixel,pixel))
+            db.execute('UPDATE tiles SET zoom_level=7')
 
 
 def create(out):

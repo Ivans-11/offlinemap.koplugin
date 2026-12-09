@@ -43,7 +43,13 @@ function OfflineMap:openFile(file, map_id)
                     return pcall(Source.prepare, file)
                 end, _("Preparing map… This is only needed when the file changes.\nTap or press Back to cancel."))
                 if not completed then return end
-                if prepared then self:openFile(file, map_id)
+                if prepared then
+                    -- Preparation can make a previously unavailable cover readable.
+                    -- Use the same notifications as KOReader's book information UI.
+                    local Event = require("ui/event")
+                    UIManager:broadcastEvent(Event:new("InvalidateMetadataCache", file))
+                    UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
+                    self:openFile(file, map_id)
                 else UIManager:show(InfoMessage:new{ text = _.format("Cannot open map:\n%s", tostring(reason)) }) end
             end)
             return

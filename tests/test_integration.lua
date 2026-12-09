@@ -31,6 +31,7 @@ test("settings menu registration and independent per-map metadata", function()
         self.known_providers[provider.provider] = provider
     end
     local pending,cancel,fail=false,false,false
+    local refresh_events = {}
     local source=require("offlinemap/mapsource")
     local stubs = {
         ["offlinemap/mapsource"] = setmetatable({
@@ -53,7 +54,11 @@ test("settings menu registration and independent per-map metadata", function()
         end},
         ["offlinemap/renderer"] = {supports=Renderer.supports, new=function() return {} end},
         ["offlinemap/viewer"] = {new=function(_, config) return config end},
-        ["ui/uimanager"] = {show=function(_, widget) viewer=widget end, close=function() end},
+        ["ui/uimanager"] = {
+            show=function(_, widget) viewer=widget end, close=function() end,
+            broadcastEvent=function(_, event) refresh_events[#refresh_events+1]=event end,
+        },
+        ["ui/event"] = {new=function(_, name, file) return {name=name, file=file} end},
         ["ui/widget/menu"] = {new=function(_, config) return config end},
         ["ui/widget/infomessage"] = {new=function(_,config) return config end}, ["logger"] = {warn=function() end},
         ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
@@ -86,9 +91,14 @@ test("settings menu registration and independent per-map metadata", function()
     plugin:openFile(dir .. "/raster.pmtiles");eq(viewer,before)
     cancel,fail=false,true
     plugin:openFile(dir .. "/raster.pmtiles");assert(viewer.text:find("import failed",1,true))
+    eq(#refresh_events, 0) -- cancelled/failed imports must preserve cached book information
     fail=false
     plugin:openFile(dir .. "/raster.pmtiles")
     eq(viewer.model.provider.kind, "raster"); viewer.model:close()
+    eq(#refresh_events, 2)
+    eq(refresh_events[1].name, "InvalidateMetadataCache")
+    eq(refresh_events[1].file, dir .. "/raster.pmtiles")
+    eq(refresh_events[2].name, "BookMetadataChanged")
     local document = registry.known_providers.offlinemap:new{file=dir .. "/raster.pmtiles"}
     eq(document:getProps().title, "Test map"); document.map:close()
     -- Multiple maps use the native chooser and keep their saved views separate.
@@ -124,6 +134,7 @@ test("settings menu registration and independent per-map metadata", function()
         if file == a then eq(viewer.favorites[1].name, "A"); near(viewer.favorites[1].x, state.x) end
         viewer.model:close()
     end
+    eq(#refresh_events, 2) -- ordinary opens and navigation do not invalidate covers
     restore()
 end)
 test("viewer keys and rotation preserve map state and toolbar navigation", function()

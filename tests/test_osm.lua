@@ -95,10 +95,21 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     assert(not pcall(Source.prepare,path));assert(not Source.ready(path))
     revision=1;assert(Source.ready(path))
     revision=2;write(path,xml)
-    for _,limit in ipairs({'max_objects','max_refs','max_object_refs','max_tags','max_bytes'}) do
+    for _,limit in ipairs({'max_object_refs','max_tags','max_bytes'}) do
         local previous=Import[limit];Import[limit]=1
         assert(not pcall(Source.prepare,path),limit);Import[limit]=previous
     end
+    local Settings=require('offlinemap/settings')
+    for key,message in pairs({osm_objects='OSM exceeds the object limit (1).',osm_refs='OSM exceeds the reference limit (1).'}) do
+        local reset=T.stubModules{['offlinemap/settings']={get=function(name)
+            return name==key and 1 or Settings.get(name)
+        end}}
+        local ok,err=pcall(Source.prepare,path)
+        assert(not ok);eq(err,message);reset()
+        assert(not Source.ready(path))
+    end
     Source.prepare(path);assert(Source.ready(path))
+    local reset=T.stubModules{['offlinemap/settings']={get=function() error('cached maps do not read import limits') end}}
+    Source.prepare(path);map=Source.open(path);map:close();reset()
     restore()
 end)

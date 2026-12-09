@@ -76,13 +76,20 @@ test("settings menu registration and independent per-map metadata", function()
         saveSetting=function(_, key, value) global_settings[key]=value end,
     }
     plugin:addToMainMenu(menu_items)
-    for i, key in ipairs({"features", "vertices"}) do
+    for i, key in ipairs({"features", "vertices", "osm_objects", "osm_refs"}) do
         local item = menu_items.offlinemap.sub_item_table[i]
         item.callback()
         local spin = viewer
         spin.value = spin.value + spin.value_step
         spin.callback(spin)
-        eq(require("offlinemap/settings").get(key), spin.value)
+        local Settings = require("offlinemap/settings")
+        eq(Settings.get(key), spin.value)
+        global_settings["offlinemap_" .. key] = spin.value_max
+        eq(Settings.get(key), spin.value_max)
+        for _, invalid in ipairs({spin.value_max+1, spin.value_min-1, spin.value+0.5, "invalid"}) do
+            global_settings["offlinemap_" .. key] = invalid
+            eq(Settings.get(key), spin.default_value)
+        end
     end
     G_reader_settings = previous_settings
     -- Cancelling preparation opens no viewer; errors are reported; success resumes opening.

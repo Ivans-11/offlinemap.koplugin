@@ -1,8 +1,11 @@
 local _ = require("offlinemap/i18n")
 local Settings = {}
+local import_info = "Applies to future OSM imports only; existing caches are reused. Higher limits may increase import time and disk usage."
 local limits = {
     features = {title="Features per tile", default=8000, min=1000, max=32000, step=1000},
     vertices = {title="Vertices per tile", default=40000, min=10000, max=160000, step=10000},
+    osm_objects = {title="OSM objects per file", default=250000, min=50000, max=500000, step=50000, info=import_info},
+    osm_refs = {title="OSM references per file", default=2000000, min=500000, max=4000000, step=500000, info=import_info},
 }
 
 function Settings.get(name)
@@ -16,7 +19,7 @@ end
 
 function Settings.menu()
     local items = {}
-    for i, name in ipairs({"features", "vertices"}) do
+    for i, name in ipairs({"features", "vertices", "osm_objects", "osm_refs"}) do
         local spec = limits[name]
         items[i] = {
             text_func = function() return string.format("%s: %d", _(spec.title), Settings.get(name)) end,
@@ -25,7 +28,7 @@ function Settings.menu()
                 local SpinWidget = require("ui/widget/spinwidget")
                 require("ui/uimanager"):show(SpinWidget:new{
                     title_text = _(spec.title),
-                    info_text = _("Applies to map rendering when you next open a map. Higher limits show more detail but may use more memory and take longer to load."),
+                    info_text = _(spec.info or "Applies to map rendering when you next open a map. Higher limits show more detail but may use more memory and take longer to load."),
                     value = Settings.get(name), default_value = spec.default,
                     value_min = spec.min, value_max = spec.max,
                     value_step = spec.step, value_hold_step = spec.step * 4,

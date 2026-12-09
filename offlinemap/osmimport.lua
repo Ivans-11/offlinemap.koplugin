@@ -1,9 +1,9 @@
 -- Bounded OSM XML -> indexed local geometry. One source object is held at a time.
 local _ = require("offlinemap/i18n")
 local Geo = require("offlinemap/geo")
-local Import = {max_bytes=64*1024*1024, max_objects=250000, max_refs=2000000, max_object_refs=20000, max_tags=256}
-local function check(ok,message)
-    if not ok then error(_(message or "Invalid or unsupported OSM XML."),0) end
+local Import = {max_bytes=64*1024*1024, max_object_refs=20000, max_tags=256}
+local function check(ok,message,...)
+    if not ok then error(_.format(message or "Invalid or unsupported OSM XML.",...),0) end
 end
 local function id(s)
     check(type(s)=="string" and s:match('^%-?%d+$') and #s<=20)
@@ -68,6 +68,8 @@ local function rings(ways)
     return result
 end
 function Import.build(db,path)
+    local Settings = require("offlinemap/settings")
+    local max_objects, max_refs = Settings.get("osm_objects"), Settings.get("osm_refs")
     db:exec([[PRAGMA journal_mode=OFF; PRAGMA cache_size=-2048; BEGIN;
         CREATE TABLE nodes(id TEXT PRIMARY KEY,x REAL,y REAL);
         CREATE TABLE ways(id TEXT PRIMARY KEY,kind INTEGER,layer TEXT);
@@ -133,7 +135,7 @@ function Import.build(db,path)
             local x1,y1=Geo.project(east,south,0)
             bounds={x0,y0,x1,y1}
         elseif depth==2 and (tag=='node' or tag=='way' or tag=='relation') then
-            objects=objects+1;check(objects<=Import.max_objects,"OSM exceeds the 250,000 object limit.")
+            objects=objects+1;check(objects<=max_objects,"OSM exceeds the object limit (%d).",max_objects)
             current={type=tag,id=id(a.id),tags={},tag_count=0,refs={},visible=a.visible~='false'}
             if tag=='node' then
                 local lon,lat=tonumber(a.lon),tonumber(a.lat)
@@ -148,7 +150,7 @@ function Import.build(db,path)
                 check(a.k and a.v and #a.k<=256 and #a.v<=4096)
                 current.tags[a.k]=a.v
             elseif tag=='nd' or tag=='member' then
-                references=references+1;check(references<=Import.max_refs,"OSM exceeds the 2,000,000 reference limit.")
+                references=references+1;check(references<=max_refs,"OSM exceeds the reference limit (%d).",max_refs)
                 check(#current.refs<Import.max_object_refs,"OSM object exceeds the reference limit.")
                 current.refs[#current.refs+1]={id=id(a.ref),type=a.type,role=a.role or ''}
             end

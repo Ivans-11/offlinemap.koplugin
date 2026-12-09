@@ -32,24 +32,55 @@ end
 function OfflineMap:addToMainMenu(menu_items)
     menu_items.offlinemap = require("offlinemap/settings").menu()
 end
-function OfflineMap:openFile(file)
+function OfflineMap:openFile(file, map_id)
     if not file then return end
     local provider, model, viewer
     local ok, err = pcall(function()
-        provider = Source.open(file)
+        if map_id == nil then
+            local maps = Source.list(file)
+            if maps and #maps > 1 then
+                local items, menu = {}
+                for _, entry in ipairs(maps) do
+                    local id = entry.id
+                    items[#items+1] = {text=entry.name, callback=function()
+                        UIManager:close(menu)
+                        self:openFile(file, id)
+                    end}
+                end
+                menu = require("ui/widget/menu"):new{
+                    title=_("Choose map"), item_table=items,
+                    close_callback=function() UIManager:close(menu) end,
+                }
+                viewer = menu
+                return
+            end
+            if maps then map_id = maps[1].id end
+        end
+        provider = Source.open(file, map_id)
         local Renderer = require("offlinemap/renderer")
         if not Renderer.supports(provider:info()) then
             error(_.format("Unsupported tile format: %s.", provider.format), 0)
         end
         local doc_settings = DocSettings:open(file)
-        local saved = doc_settings:readSetting("offlinemap_view")
+        local map_settings = map_id ~= nil and (doc_settings:readSetting("offlinemap_maps") or {})
+        local saved_map = map_settings and (map_settings[tostring(map_id)] or {})
+        local saved, favorites
+        if saved_map then saved, favorites = saved_map.view, saved_map.favorites
+        else saved, favorites = doc_settings:readSetting("offlinemap_view"), doc_settings:readSetting("offlinemap_favorites") end
         model = require("offlinemap/model").new(provider, Renderer.new(provider:info()), saved)
         viewer = require("offlinemap/viewer"):new{
             model = model,
-            favorites = require("offlinemap/favorites").restore(doc_settings:readSetting("offlinemap_favorites"), provider.zooms),
+            favorites = require("offlinemap/favorites").restore(favorites, provider.zooms),
             on_save = function(state, favorites)
-                doc_settings:saveSetting("offlinemap_view", state)
-                if favorites then doc_settings:saveSetting("offlinemap_favorites", favorites) end
+                if saved_map then
+                    saved_map.view = state
+                    if favorites then saved_map.favorites = favorites end
+                    map_settings[tostring(map_id)] = saved_map
+                    doc_settings:saveSetting("offlinemap_maps", map_settings)
+                else
+                    doc_settings:saveSetting("offlinemap_view", state)
+                    if favorites then doc_settings:saveSetting("offlinemap_favorites", favorites) end
+                end
                 return doc_settings:flush() ~= nil
             end,
         }

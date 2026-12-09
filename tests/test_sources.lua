@@ -41,18 +41,22 @@ test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archive
     local supported, err = pcall(Source.open, dir .. "/book.epub")
     assert(not supported); eq(err, "Unsupported map file format: epub.")
     -- User demos share the drawn grid but exercise both container writers.
-    local mb, pm = Source.open(dir .. "/tms.mbtiles"), Source.open(dir .. "/demo.pmtiles")
-    eq(pm:info().name, mb:info().name); eq(pm.start.z, mb.start.z)
-    local count = 0
-    for z = 0, 3 do
-        for x = 0, 2^z - 1 do
-            for y = 0, 2^z - 1 do
-                eq(pm:getTile(z, x, y), mb:getTile(z, x, y))
+    local mb = Source.open(dir .. "/tms.mbtiles")
+    for _, extension in ipairs({"pmtiles", "gemf", "gpkg"}) do
+        local map = Source.open(dir .. "/demo." .. extension)
+        eq(map:info().name, mb:info().name); assert(Renderer.supports(map:info()))
+        for z = 0, 3 do
+            for x = 0, 2^z - 1 do
+                for y = 0, 2^z - 1 do eq(map:getTile(z,x,y), mb:getTile(z,x,y)) end
             end
         end
+        local count, previous = 0, math.huge
+        map:eachTile(function(z) assert(z <= previous); previous=z; count=count+1 end)
+        eq(count, 84)
+        count=0; map:eachTile(function() count=count+1; return false end); eq(count, 1)
+        map:close(); map:close()
     end
-    pm:eachTile(function() count=count+1 end); eq(count, 84)
-    mb:close(); pm:close()
+    mb:close()
     for _, name in ipairs({"raster", "leaf"}) do
         local map = Source.open(dir .. "/" .. name .. ".pmtiles")
         eq(map:info().name, "Test map"); eq(map:info().attribution, "Test source")
@@ -84,5 +88,40 @@ test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archive
     map:close()
     for _, name in ipairs({"version", "compression", "offset", "bad-directory", "truncated", "cycle", "bad-gzip"}) do
         assert(not pcall(Source.open, dir .. "/" .. name .. ".pmtiles"))
+    end
+end)
+
+test("GEMF range ordering, source selection and split volume boundaries", function()
+    local Source = require("offlinemap/mapsource")
+    local path = dir .. "/split.gemf"
+    eq(#Source.list(path), 2)
+    local map = Source.open(path, 7)
+    eq(map:getTile(2,1,0), "A"); eq(map:getTile(2,1,1), "B")
+    eq(map:getTile(2,2,0), "C"); eq(map:getTile(2,-2,1), "D")
+    eq(map:getTile(2,0,0), nil)
+    map:close()
+    map = Source.open(path, 9); eq(map:getTile(2,1,0), "E"); map:close()
+    assert(not pcall(Source.open, path, 10))
+    assert(not pcall(Source.open, dir .. "/bad.gemf"))
+    map = Source.open(dir .. "/missing.gemf")
+    local ok, err = pcall(map.getTile, map, 2,2,0)
+    assert(not ok); eq(err, "Missing or unreadable GEMF volume."); map:close()
+end)
+test("GeoPackage local grids map source levels to XYZ and reject unsupported projections", function()
+    local Source = require("offlinemap/mapsource")
+    local path = dir .. "/region.gpkg"
+    eq(#Source.list(path), 2)
+    local map = Source.open(path, 'region"map')
+    eq(table.concat(map.zooms, ","), "2,3")
+    eq(map.start.z, 2); near(map.start.x, 1.5); near(map.start.y, 1.5)
+    local data = map:getTile(2,1,1)
+    assert(data); eq(map:getTile(3,2,2), data); eq(map:getTile(2,0,0), nil)
+    local count = 0
+    map:eachTile(function(z,x,y,tile) eq(map:getTile(z,x,y),tile); count=count+1 end); eq(count,2)
+    assert(not pcall(map.db.exec, map.db, 'DELETE FROM "region""map"'))
+    map:close()
+    map = Source.open(path, "second"); eq(map:getTile(2,1,1),data); map:close()
+    for _, name in ipairs({"projection", "unaligned"}) do
+        assert(not pcall(Source.open, dir .. "/" .. name .. ".gpkg"))
     end
 end)

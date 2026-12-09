@@ -47,13 +47,13 @@ if __name__ == "__main__":
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, path.read_bytes())
     with tempfile.TemporaryDirectory(prefix="demo-", dir=dist) as temp:
-        for name in ("demo.mbtiles", "demo.pmtiles"):
+        for name in ("demo.mbtiles", "demo.pmtiles", "demo.gemf", "demo.gpkg"):
             demo = Path(temp) / name
             create(demo)
             demo.replace(dist / name)
     (dist / "release-notes.md").write_text(notes + "\n", encoding="utf-8")
     (dist / "SHA256SUMS").write_text("".join(
         f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n"
-        for asset in (output, dist / "demo.mbtiles", dist / "demo.pmtiles")
+        for asset in (output, dist / "demo.mbtiles", dist / "demo.pmtiles", dist / "demo.gemf", dist / "demo.gpkg")
     ))
     print(output)

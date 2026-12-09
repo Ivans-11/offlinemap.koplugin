@@ -3,4 +3,7 @@ __pycache__/
 *.py[cod]
 *.mbtiles
 *.pmtiles
+*.gemf
+*.gemf-*
+*.gpkg
 *.log

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate synthetic MBTiles or PMTiles demo grids; requires Pillow."""
+"""Generate synthetic offline map demo grids; requires Pillow."""
 import argparse
 import io
 import gzip
@@ -94,6 +94,73 @@ def write_pmtiles(path, tiles, *, leaf=False, compressed=False, tile_type=2, min
         archive.write(header + root + metadata + leaves + payload)
 
 
+def write_gemf(path, tiles, name):
+    tiles = list(tiles)
+    name = name.encode()
+    # A range per tile keeps this small demo writer independent of range packing.
+    header = struct.pack('>5I', 4, 256, 1, 0, len(name)) + name + struct.pack('>I', len(tiles))
+    index_offset = len(header) + 32 * len(tiles)
+    data_offset = index_offset + 12 * len(tiles)
+    ranges, index, payload = bytearray(), bytearray(), bytearray()
+    for i, (z, x, y, data) in enumerate(tiles):
+        ranges.extend(struct.pack('>6IQ', z, x, x, y, y, 0, index_offset + 12*i))
+        index.extend(struct.pack('>QI', data_offset + len(payload), len(data)))
+        payload.extend(data)
+    with path.open('xb') as archive:
+        archive.write(header + ranges + index + payload)
+
+
+def write_gpkg(path, tiles, name):
+    tiles = list(tiles)
+    half = 20037508.342789244
+    wgs84 = ('GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
+             'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]')
+    mercator = ('PROJCS["WGS 84 / Pseudo-Mercator",' + wgs84 + ',PROJECTION["Mercator_1SP"],'
+                'PARAMETER["central_meridian",0],PARAMETER["scale_factor",1],'
+                'PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1],'
+                'EXTENSION["PROJ4","+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 '
+                '+x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs"],AUTHORITY["EPSG","3857"]]')
+    with path.open('xb'):
+        pass
+    with sqlite3.connect(path) as db:
+        db.executescript('''
+            PRAGMA application_id=1196444487;
+            PRAGMA user_version=10400;
+            CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL, srs_id INTEGER PRIMARY KEY,
+                organization TEXT NOT NULL, organization_coordsys_id INTEGER NOT NULL,
+                definition TEXT NOT NULL, description TEXT);
+            CREATE TABLE gpkg_contents (table_name TEXT PRIMARY KEY, data_type TEXT NOT NULL,
+                identifier TEXT UNIQUE, description TEXT DEFAULT '',
+                last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                min_x DOUBLE, min_y DOUBLE, max_x DOUBLE, max_y DOUBLE, srs_id INTEGER,
+                FOREIGN KEY(srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id));
+            CREATE TABLE gpkg_tile_matrix_set (table_name TEXT PRIMARY KEY, srs_id INTEGER NOT NULL,
+                min_x DOUBLE NOT NULL, min_y DOUBLE NOT NULL, max_x DOUBLE NOT NULL, max_y DOUBLE NOT NULL,
+                FOREIGN KEY(table_name) REFERENCES gpkg_contents(table_name),
+                FOREIGN KEY(srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id));
+            CREATE TABLE gpkg_tile_matrix (table_name TEXT NOT NULL, zoom_level INTEGER NOT NULL,
+                matrix_width INTEGER NOT NULL, matrix_height INTEGER NOT NULL,
+                tile_width INTEGER NOT NULL, tile_height INTEGER NOT NULL,
+                pixel_x_size DOUBLE NOT NULL, pixel_y_size DOUBLE NOT NULL,
+                PRIMARY KEY(table_name,zoom_level), FOREIGN KEY(table_name) REFERENCES gpkg_contents(table_name));
+            CREATE TABLE tiles (id INTEGER PRIMARY KEY AUTOINCREMENT, zoom_level INTEGER NOT NULL,
+                tile_column INTEGER NOT NULL, tile_row INTEGER NOT NULL, tile_data BLOB NOT NULL,
+                UNIQUE(zoom_level,tile_column,tile_row));
+        ''')
+        db.executemany('INSERT INTO gpkg_spatial_ref_sys VALUES (?,?,?,?,?,NULL)', [
+            ('Undefined Cartesian', -1, 'NONE', -1, 'undefined'),
+            ('Undefined Geographic', 0, 'NONE', 0, 'undefined'),
+            ('WGS 84', 4326, 'EPSG', 4326, wgs84), ('Web Mercator', 3857, 'EPSG', 3857, mercator)])
+        db.execute("INSERT INTO gpkg_contents(table_name,data_type,identifier,min_x,min_y,max_x,max_y,srs_id) "
+                   "VALUES ('tiles','tiles',?,?,?,?,?,3857)", (name, -half, -half, half, half))
+        db.execute("INSERT INTO gpkg_tile_matrix_set VALUES ('tiles',3857,?,?,?,?)", (-half,-half,half,half))
+        for z in sorted({tile[0] for tile in tiles}):
+            pixel = 2 * half / (256 * 2**z)
+            db.execute("INSERT INTO gpkg_tile_matrix VALUES ('tiles',?,?,?,?,?,?,?)",
+                       (z, 2**z, 2**z, 256, 256, pixel, pixel))
+        db.executemany('INSERT INTO tiles(zoom_level,tile_column,tile_row,tile_data) VALUES (?,?,?,?)', tiles)
+
+
 NAME = "OfflineMap synthetic test grid"
 ATTRIBUTION = "Synthetic test grid; no geographic map data."
 
@@ -132,8 +199,12 @@ def create(path, *, image_format="PNG"):
         write_pmtiles(path, entries, tile_type=2 if image_format == "PNG" else 3,
                       minzoom=0, maxzoom=3, center_zoom=2,
                       metadata={"name": NAME, "attribution": ATTRIBUTION})
+    elif path.suffix.lower() == ".gemf":
+        write_gemf(path, tiles(image_format), NAME)
+    elif path.suffix.lower() == ".gpkg":
+        write_gpkg(path, tiles(image_format), NAME)
     else:
-        raise ValueError("Output must end in .mbtiles or .pmtiles")
+        raise ValueError("Output must end in .mbtiles, .pmtiles, .gemf or .gpkg")
 
 
 if __name__ == "__main__":

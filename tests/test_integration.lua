@@ -25,7 +25,8 @@ test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }
     local registrations, viewer, records = 0, nil, {}
     function registry:addProvider(extension, mimetype, provider)
-        eq(mimetype, ({mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles"})[extension])
+        eq(mimetype, ({mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles",
+            gemf="application/x-gemf", gpkg="application/geopackage+sqlite3"})[extension])
         registrations = registrations + 1
         self.known_providers[provider.provider] = provider
     end
@@ -42,7 +43,8 @@ test("settings menu registration and independent per-map metadata", function()
         end},
         ["offlinemap/renderer"] = {supports=Renderer.supports, new=function() return {} end},
         ["offlinemap/viewer"] = {new=function(_, config) return config end},
-        ["ui/uimanager"] = {show=function(_, widget) viewer=widget end},
+        ["ui/uimanager"] = {show=function(_, widget) viewer=widget end, close=function() end},
+        ["ui/widget/menu"] = {new=function(_, config) return config end},
         ["ui/widget/infomessage"] = {}, ["logger"] = {},
         ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
     }
@@ -51,7 +53,7 @@ test("settings menu registration and independent per-map metadata", function()
     local menu_registrations = 0
     plugin.ui = {menu={registerToMainMenu=function() menu_registrations=menu_registrations+1 end}}
     plugin:init(); plugin:init()
-    eq(registrations, 2); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
+    eq(registrations, 4); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
     local menu_items, global_settings = {}, {}
     local previous_settings = G_reader_settings
     G_reader_settings = {
@@ -72,6 +74,16 @@ test("settings menu registration and independent per-map metadata", function()
     eq(viewer.model.provider.kind, "raster"); viewer.model:close()
     local document = registry.known_providers.offlinemap:new{file=dir .. "/raster.pmtiles"}
     eq(document:getProps().title, "Test map"); document.map:close()
+    -- Multiple maps use the native chooser and keep their saved views separate.
+    local multi = dir .. "/region.gpkg"
+    plugin:openFile(multi); eq(#viewer.item_table, 2)
+    viewer.item_table[1].callback()
+    viewer.model:zoom(1)
+    assert(viewer.on_save(viewer.model:state(), {{name="Here", z=3,x=3,y=3}})); viewer.model:close()
+    plugin:openFile(multi); viewer.item_table[2].callback()
+    eq(viewer.model.z, 2); eq(#viewer.favorites, 0); viewer.model:close()
+    plugin:openFile(multi); viewer.item_table[1].callback()
+    eq(viewer.model.z, 3); eq(#viewer.favorites, 1); viewer.model:close()
     local provider = registry.known_providers.offlinemap
     assert(provider.order and not provider.callback) -- KOReader dispatches to plugin:openFile
     eq(provider.enabled_func("book.epub"), false) -- no generic/duplicate Open with entry

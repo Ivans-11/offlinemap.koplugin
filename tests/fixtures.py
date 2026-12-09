@@ -1,10 +1,10 @@
-"""Synthetic fixtures: tile payloads, MBTiles databases and PMTiles v3 archives."""
+"""Synthetic tile payloads and map containers for focused regression tests."""
 import gzip
 import shutil
 import sqlite3
 import struct
 from PIL import Image
-from make_demo import create as create_demo, varint, write_mbtiles, write_pmtiles, pmtiles_directory
+from make_demo import create as create_demo, varint, write_mbtiles, write_pmtiles, pmtiles_directory, write_gpkg
 
 
 def field(number, value):
@@ -118,10 +118,60 @@ def create_pmtiles(out):
     (out / "bad-gzip.pmtiles").write_bytes(broken)
 
 
+def create_gemf(out):
+    # Two sources; the first range is 2x2 (column-major), split mid-range.
+    header = struct.pack('>3I', 4, 256, 2)
+    for source, name in ((7, b'First'), (9, b'Second')):
+        header += struct.pack('>2I', source, len(name)) + name
+    header += struct.pack('>I', 2)
+    index_offset = len(header) + 64
+    header += struct.pack('>6IQ', 2, 1, 2, 0, 1, 7, index_offset)
+    header += struct.pack('>6IQ', 2, 1, 1, 0, 0, 9, index_offset + 48)
+    payload_offset = index_offset + 60
+    index = b''.join(struct.pack('>QI', payload_offset+i, 1) for i in range(5))
+    archive = header + index + b'ABCDE'
+    (out / 'split.gemf').write_bytes(archive[:-3])
+    (out / 'split.gemf-1').write_bytes(archive[-3:])
+    (out / 'missing.gemf').write_bytes(archive[:-3])
+    (out / 'bad.gemf').write_bytes(archive[:index_offset-8] + b'\xff'*8 + archive[index_offset:])
+
+
+def create_gpkg(out):
+    with sqlite3.connect(out / 'tms.mbtiles') as db:
+        png = db.execute('SELECT tile_data FROM tiles LIMIT 1').fetchone()[0]
+    write_gpkg(out / 'region.gpkg', [(2,1,1,png), (3,2,2,png)], 'Region')
+    with sqlite3.connect(out / 'region.gpkg') as db:
+        half = 20037508.342789244
+        db.execute('UPDATE gpkg_tile_matrix_set SET min_x=?,min_y=0,max_x=0,max_y=?', (-half/2,half/2))
+        db.execute('UPDATE gpkg_contents SET min_x=?,min_y=0,max_x=0,max_y=?', (-half/2,half/2))
+        db.execute('UPDATE tiles SET tile_column=tile_column-(1 << (zoom_level-2)), '
+                   'tile_row=tile_row-(1 << (zoom_level-2)), zoom_level=zoom_level+5')
+        db.execute('UPDATE gpkg_tile_matrix SET matrix_width=(1 << (zoom_level-2)), '
+                   'matrix_height=(1 << (zoom_level-2)),zoom_level=zoom_level+5')
+        # A quoted SQL identifier and two independent maps in one file.
+        db.execute('ALTER TABLE tiles RENAME TO "region""map"')
+        for table in ('gpkg_contents', 'gpkg_tile_matrix_set', 'gpkg_tile_matrix'):
+            db.execute(f'UPDATE {table} SET table_name=?', ('region"map',))
+        db.execute('CREATE TABLE second AS SELECT * FROM "region""map"')
+        db.execute("INSERT INTO gpkg_contents SELECT 'second',data_type,'Second',description,last_change,"
+                   'min_x,min_y,max_x,max_y,srs_id FROM gpkg_contents')
+        db.execute("INSERT INTO gpkg_tile_matrix_set SELECT 'second',srs_id,min_x,min_y,max_x,max_y FROM gpkg_tile_matrix_set")
+        db.execute("INSERT INTO gpkg_tile_matrix SELECT 'second',zoom_level,matrix_width,matrix_height,"
+                   'tile_width,tile_height,pixel_x_size,pixel_y_size FROM gpkg_tile_matrix')
+    for name, sql in [('projection', 'UPDATE gpkg_spatial_ref_sys SET organization_coordsys_id=4326 WHERE srs_id=3857'),
+                      ('unaligned', 'UPDATE gpkg_tile_matrix_set SET min_x=min_x+1000,max_x=max_x+1000')]:
+        shutil.copyfile(out / 'region.gpkg', out / f'{name}.gpkg')
+        with sqlite3.connect(out / f'{name}.gpkg') as db:
+            db.execute(sql)
+
+
 def create(out):
     create_demo(out / "tms.mbtiles")
-    create_demo(out / "demo.pmtiles")
+    for extension in ("pmtiles", "gemf", "gpkg"):
+        create_demo(out / f"demo.{extension}")
     create_tiles(out)
     create_mbtiles(out)
     create_pmtiles(out)
+    create_gemf(out)
+    create_gpkg(out)
     (out / "cache" / "offlinemap").mkdir(parents=True)

@@ -4,6 +4,7 @@ local I18n = require("offlinemap/i18n")
 local MBTiles = require("offlinemap/mbtiles")
 local Model = require("offlinemap/model")
 local Renderer = require("offlinemap/renderer")
+local configWidget = {new=function(_, config) return config end}
 
 test("locale catalogs support extension and fall back to English", function()
     local locale, previous_settings = nil, G_reader_settings
@@ -21,24 +22,23 @@ test("locale catalogs support extension and fall back to English", function()
     package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
     G_reader_settings = previous_settings
 end)
-test("search dialog displays favorites and restores their saved view", function()
+test("search availability, result details and favorite jumps", function()
     local shown, enabled, details, previous_settings = nil, true, nil, G_reader_settings
     G_reader_settings = {readSetting=function(_, key)
         if key == "language" then return "zh_CN" end
         if key == "offlinemap_search_favorites" then return enabled end
         if key == "offlinemap_search_result_info" then return details end
     end}
-    local widget = {new=function(_, config) return config end}
     local restore = T.stubModules{
         ["ui/uimanager"]={show=function(_, item) shown=item end, close=function() end},
+        ["ui/widget/buttondialog"]=configWidget,
         ["ui/widget/inputdialog"]={new=function(_, config)
             config.getInputText=function() return "自强" end
             config.onShowKeyboard=function() end
             return config
         end},
-        ["ui/widget/menu"]=widget, ["ui/widget/infomessage"]=widget,
-        ["ui/trapper"]={wrap=function(_, fn) fn() end,
-            dismissableRunInSubprocess=function(_, fn) return true, fn() end},
+        ["ui/widget/menu"]=configWidget, ["ui/widget/infomessage"]=configWidget,
+        ["ui/trapper"]={}, -- Favorite-only search must not launch a worker.
         util={stringLower=string.lower}, device={screen={getWidth=function() return 600 end}},
     }
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
@@ -46,6 +46,8 @@ test("search dialog displays favorites and restores their saved view", function(
     local viewer = {model=model, favorites={{name="自强收藏",z=3,x=2.125,y=2.5}},
         highlightResult=function() highlighted=true end}
     local function submit()
+        require("offlinemap/search").showMenu(viewer)
+        eq(shown.buttons[1][1].enabled,enabled)
         require("offlinemap/search").show(viewer)
         shown.buttons[1][2].callback()
     end
@@ -64,11 +66,10 @@ test("search dialog displays favorites and restores their saved view", function(
 end)
 test("coordinate entry works on raster maps and validates before adding history", function()
     local shown, closed, fields, refreshed
-    local widget={new=function(_, config) return config end}
     local restore=T.stubModules{
         ["ui/uimanager"]={show=function(_, item) shown=item end, close=function(_, item) closed=item end},
-        ["ui/widget/buttondialog"]=widget, ["ui/widget/infomessage"]=widget,
-        ["ui/widget/confirmbox"]=widget,
+        ["ui/widget/buttondialog"]=configWidget, ["ui/widget/infomessage"]=configWidget,
+        ["ui/widget/confirmbox"]=configWidget,
         ["ui/widget/multiinputdialog"]={new=function(_, config)
             config.getFields=function() return fields end
             config.onShowKeyboard=function() end
@@ -100,8 +101,7 @@ test("coordinate entry works on raster maps and validates before adding history"
     model.provider.metadata.bounds="8,47,9,48"
     fields={"-33.8688","151.2093","3"}; submit()
     assert(shown.ok_callback); eq(#model.history,0); eq(closed,menu)
-    -- Dismissing the warning leaves the form and view unchanged; confirmation jumps.
-    submit(); shown.ok_callback()
+    shown.ok_callback()
     eq(closed,dialog); assert(refreshed)
     local lon,lat=Geo.unproject(model.x,model.y,model.z)
     eq(model.z,3); near(lon,151.2093); near(lat,-33.8688); eq(#model.history,1)
@@ -111,7 +111,7 @@ test("coordinate entry works on raster maps and validates before adding history"
     fields={"0","0","3"}; submit(); eq(#model.history,1)
     model:close(); restore()
 end)
-test("background search preserves favorites on failure and cancels on selection or close", function()
+test("background search cancellation, failures and saving results as favorites", function()
     local shown, delayed, worker, task, owner
     local UI = {
         show=function(_, item) shown=item end,
@@ -122,7 +122,6 @@ test("background search preserves favorites on failure and cancels on selection 
     local function resume(...)
         local ok, err = coroutine.resume(worker,...); assert(ok,err)
     end
-    local widget={new=function(_, config) return config end}
     local menu={onCloseWidget=function() end,new=function(_, config)
         config.title_bar={setSubTitle=function(_, text) config.subtitle=text end}
         config.selected={x=1,y=2}; config.page=1
@@ -132,8 +131,8 @@ test("background search preserves favorites on failure and cancels on selection 
     end}
     local restore=T.stubModules{
         ["ui/uimanager"]=UI, ["ui/widget/menu"]=menu,
-        ["ui/widget/infomessage"]=widget,["ui/widget/trapwidget"]=widget,
-        ["ui/widget/confirmbox"]=widget,
+        ["ui/widget/infomessage"]=configWidget,["ui/widget/trapwidget"]=configWidget,
+        ["ui/widget/confirmbox"]=configWidget,
         ["ui/widget/inputdialog"]={new=function(_, config)
             config.getInputText=function() return "Home" end
             config.onShowKeyboard=function() end; return config
@@ -164,6 +163,8 @@ test("background search preserves favorites on failure and cancels on selection 
     eq(result.item_table[1].text,"Favorite: Home"); eq(coroutine.status(worker),"suspended")
     resume(true,task())
     eq(result.item_table[2].text,"Home park"); eq(result.selected.y,2); eq(delayed,nil)
+    result.item_table[2].callback()
+    eq(model.z,3); eq(model.x,4); eq(model.y,4); eq(highlights,1)
     result=submit(); resume(true,false,"index failed")
     eq(#result.item_table,1); assert(result.subtitle:find("Map search failed.",1,true))
     result=submit(); result.item_table[2].callback()
@@ -186,7 +187,6 @@ test("background search preserves favorites on failure and cancels on selection 
     eq(model.x,state.x); eq(model.y,state.y); eq(model.z,state.z); eq(#model.history,history)
     eq(results.item_table[1].text,"Favorite: Home park")
     results:onMenuHold(results.item_table[1]); eq(saves,1)
-    results.item_table[1].callback(); eq(highlights,2)
     viewer.favorites={}
     submit(); viewer.closed=true; viewer.search_cancel()
     eq(coroutine.status(worker),"dead"); eq(delayed,nil); viewer.closed=nil
@@ -233,9 +233,9 @@ test("settings menu registration and independent per-map metadata", function()
             broadcastEvent=function(_, event) refresh_events[#refresh_events+1]=event end,
         },
         ["ui/event"] = {new=function(_, name, file) return {name=name, file=file} end},
-        ["ui/widget/menu"] = {new=function(_, config) return config end},
-        ["ui/widget/infomessage"] = {new=function(_,config) return config end}, ["logger"] = {warn=function() end},
-        ["ui/widget/spinwidget"] = {new=function(_, config) return config end},
+        ["ui/widget/menu"] = configWidget,
+        ["ui/widget/infomessage"] = configWidget, ["logger"] = {warn=function() end},
+        ["ui/widget/spinwidget"] = configWidget,
     }
     local restore = T.stubModules(stubs)
     local plugin = dofile("main.lua")
@@ -382,21 +382,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     viewer:paintHighlight(bb,300,375)
     viewer:onMapMove({1,0}); eq(viewer.highlight,nil); eq(highlight_timer,nil)
     model:reset()
-    local function search_enabled(v)
-        (v or viewer).buttons.buttons[1][3].callback()
-        return shown.buttons[1][1].enabled
-    end
-    assert(not search_enabled())
-    viewer.favorites = {{name="Home", z=2, x=2, y=2}}
-    assert(search_enabled())
-    local previous_settings = G_reader_settings
-    G_reader_settings = {readSetting=function(_, key) if key == "offlinemap_search_favorites" then return false end end}
-    assert(not search_enabled())
-    local points = Model.new(require("offlinemap/mapsource").open(dir .. "/places.gpkg"), {})
-    local point_viewer = dofile("offlinemap/viewer.lua"):new{model=points}
-    point_viewer:init(); assert(search_enabled(point_viewer)); points:close()
-    G_reader_settings = previous_settings
-    viewer.favorites = {}; assert(not search_enabled())
+    viewer.buttons.buttons[1][3].callback(); assert(shown.modal) -- toolbar opens the search chooser
     local function key(name)
         local binding = viewer.key_events[name]
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))

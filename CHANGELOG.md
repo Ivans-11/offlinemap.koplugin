@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0]
+
+Improves map readability, search and location navigation.
+
+- Refine grayscale vector styling and labels by zoom level, add road names and adjustable label font size.
+- Add a map scale bar in meters and kilometers.
+- Include favorites in search by default, and improve waiting and cancellation feedback.
+- Add latitude, longitude and zoom entry through the Search menu.
+- Briefly mark search destinations with a location pin. Hold a map search result to save it as a favorite using its name.
+- Reduce processing overhead in map rendering, data import and search.
+
 ## [0.3.0]
 
 Expands offline map support beyond MBTiles.

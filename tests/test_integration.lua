@@ -22,10 +22,11 @@ test("locale catalogs support extension and fall back to English", function()
     G_reader_settings = previous_settings
 end)
 test("search dialog displays favorites and restores their saved view", function()
-    local shown, enabled, previous_settings = nil, true, G_reader_settings
+    local shown, enabled, details, previous_settings = nil, true, nil, G_reader_settings
     G_reader_settings = {readSetting=function(_, key)
         if key == "language" then return "zh_CN" end
         if key == "offlinemap_search_favorites" then return enabled end
+        if key == "offlinemap_search_result_info" then return details end
     end}
     local widget = {new=function(_, config) return config end}
     local restore = T.stubModules{
@@ -48,10 +49,64 @@ test("search dialog displays favorites and restores their saved view", function(
     end
     submit()
     eq(#shown.item_table,1); eq(shown.item_table[1].text,"收藏：自强收藏")
+    assert(shown.item_table[1].mandatory:match(" km$"))
     shown.item_table[1].callback()
     eq(model.z,3); eq(model.x,2.125); eq(model.y,2.5)
+    submit(); eq(shown.item_table[1].mandatory,"0 m")
+    details="coordinates"; submit()
+    local lon,lat=require("offlinemap/geo").unproject(2.125,2.5,3)
+    eq(shown.item_table[1].mandatory,string.format("%.4f, %.4f",lat,lon))
     enabled=false; submit(); eq(shown.text,"未找到匹配的地点。")
     model:close(); restore(); G_reader_settings=previous_settings
+end)
+test("coordinate entry works on raster maps and validates before adding history", function()
+    local shown, closed, fields, refreshed
+    local widget={new=function(_, config) return config end}
+    local restore=T.stubModules{
+        ["ui/uimanager"]={show=function(_, item) shown=item end, close=function(_, item) closed=item end},
+        ["ui/widget/buttondialog"]=widget, ["ui/widget/infomessage"]=widget,
+        ["ui/widget/confirmbox"]=widget,
+        ["ui/widget/multiinputdialog"]={new=function(_, config)
+            config.getFields=function() return fields end
+            config.onShowKeyboard=function() end
+            return config
+        end},
+    }
+    local model=Model.new(MBTiles.open(dir.."/tms.mbtiles"),{})
+    model.provider.zooms={1,3} -- a gap must not be accepted as a supported zoom
+    local start=model:state()
+    local viewer={model=model,refresh=function() refreshed=true end}
+    require("offlinemap/search").showMenu(viewer)
+    local menu=shown
+    assert(menu.modal) -- Must appear above the modal map viewer.
+    eq(menu.buttons[1][1].enabled,false)
+    menu.buttons[2][1].callback(); eq(closed,menu)
+    local dialog=shown
+    assert(dialog.modal)
+    local Geo=require("offlinemap/geo")
+    local start_lon,start_lat=Geo.unproject(start.x,start.y,start.z)
+    near(tonumber(dialog.fields[1].text),start_lat)
+    near(tonumber(dialog.fields[2].text),start_lon); eq(tonumber(dialog.fields[3].text),start.z)
+    local submit=dialog.buttons[1][2].callback
+    for _, invalid in ipairs({{"1","1","2"},{"1","1","1.5"},{"1","1",""},
+        {"nan","1","3"},{"1","inf","3"},{"-86","0","3"},{"86","0","3"},
+        {"0","181","3"},{"0","-181","3"},{"","1","3"}}) do
+        fields=invalid; submit()
+        assert(shown.text); eq(#model.history,0); eq(refreshed,nil); eq(closed,menu)
+    end
+    model.provider.metadata.bounds="8,47,9,48"
+    fields={"-33.8688","151.2093","3"}; submit()
+    assert(shown.ok_callback); eq(#model.history,0); eq(closed,menu)
+    -- Dismissing the warning leaves the form and view unchanged; confirmation jumps.
+    submit(); shown.ok_callback()
+    eq(closed,dialog); assert(refreshed)
+    local lon,lat=Geo.unproject(model.x,model.y,model.z)
+    eq(model.z,3); near(lon,151.2093); near(lat,-33.8688); eq(#model.history,1)
+    model:back(); eq(model.z,start.z); eq(model.x,start.x); eq(model.y,start.y)
+    fields={"47","8","3"}; submit(); eq(#model.history,1); model:back()
+    model.provider.metadata.bounds=nil
+    fields={"0","0","3"}; submit(); eq(#model.history,1)
+    model:close(); restore()
 end)
 test("background search preserves favorites on failure and cancels on selection or close", function()
     local shown, delayed, worker, task, owner
@@ -103,7 +158,7 @@ test("background search preserves favorites on failure and cancels on selection 
     resume(true,task())
     eq(result.item_table[2].text,"Home park"); eq(result.selected.y,2); eq(delayed,nil)
     result=submit(); resume(true,false,"index failed")
-    eq(#result.item_table,1); eq(result.subtitle,"Map search failed.")
+    eq(#result.item_table,1); assert(result.subtitle:find("Map search failed.",1,true))
     result=submit(); result.item_table[2].callback()
     eq(#result.item_table,1); assert(result.subtitle:find("cancelled")); eq(coroutine.status(worker),"dead")
     result=submit(); result.item_table[1].callback()
@@ -193,6 +248,10 @@ test("settings menu registration and independent per-map metadata", function()
     assert(toggle.checked_func())
     toggle.callback(); assert(not toggle.checked_func())
     toggle.callback(); assert(toggle.checked_func())
+    local details=menu_items.offlinemap.sub_item_table[7].sub_item_table
+    assert(details[1].checked_func()); assert(not details[2].checked_func())
+    details[2].callback(); assert(details[2].checked_func()); assert(not details[1].checked_func())
+    details[1].callback(); assert(details[1].checked_func())
     G_reader_settings = previous_settings
     -- Cancelling preparation opens no viewer; errors are reported; success resumes opening.
     local before=viewer
@@ -260,7 +319,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
             setRotationMode=function(_, mode) rotation=mode; width,height=height,width end},
         input={group={Back={"Back"}, PgBack={"LPgBack", "RPgBack"}, PgFwd={"LPgFwd", "RPgFwd"}}},
     }
-    local closed, focused = false, false
+    local closed, focused, shown = false, false, nil
     local buttons = widget:extend{
         layout={}, selected={x=3,y=1}, FORCED_FOCUS=4,
         getSize=function() return {h=50} end,
@@ -269,7 +328,8 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     }
     local stubs = {
         ["device"]=device, ["ui/event"]={new=function(_, name) return {name=name} end},
-        ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end},
+        ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end, show=function(_, item) shown=item end},
+        ["ui/widget/buttondialog"]=widget,
         ["ui/widget/buttontable"]=buttons, ["ffi/blitbuffer"]={}, ["ui/font"]={}, ["logger"]={},
         ["ui/widget/container/framecontainer"]=widget:extend{getSize=function() return {w=50,h=100} end},
         ["apps/filemanager/filemanager"]={instance={reinit=function() browser_layouts=browser_layouts+1 end}},
@@ -282,7 +342,10 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
     local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
     viewer:init()
-    local search_enabled = viewer.buttons.buttons[1][3].enabled_func
+    local function search_enabled(v)
+        (v or viewer).buttons.buttons[1][3].callback()
+        return shown.buttons[1][1].enabled
+    end
     assert(not search_enabled())
     viewer.favorites = {{name="Home", z=2, x=2, y=2}}
     assert(search_enabled())
@@ -291,7 +354,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     assert(not search_enabled())
     local points = Model.new(require("offlinemap/mapsource").open(dir .. "/places.gpkg"), {})
     local point_viewer = dofile("offlinemap/viewer.lua"):new{model=points}
-    point_viewer:init(); assert(point_viewer.buttons.buttons[1][3].enabled_func()); points:close()
+    point_viewer:init(); assert(search_enabled(point_viewer)); points:close()
     G_reader_settings = previous_settings
     viewer.favorites = {}; assert(not search_enabled())
     local function key(name)

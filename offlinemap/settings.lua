@@ -13,6 +13,7 @@ function Settings.get(name)
     local spec = limits[name]
     local value = G_reader_settings and G_reader_settings:readSetting("offlinemap_" .. name)
     if name == "search_favorites" then return value ~= false end
+    if name == "search_result_info" then return value == "coordinates" and value or "distance" end
     if type(value) == "number" and value >= spec.min and value <= spec.max and value == math.floor(value) then
         return value
     end
@@ -50,6 +51,15 @@ function Settings.menu()
             G_reader_settings:saveSetting("offlinemap_search_favorites", not Settings.get("search_favorites"))
         end,
     }
+    local result_options = {}
+    for i, option in ipairs({{id="distance",title="Distance from map center"}, {id="coordinates",title="Coordinates"}}) do
+        result_options[i] = {
+            text=_(option.title), radio=true,
+            checked_func=function() return Settings.get("search_result_info") == option.id end,
+            callback=function() G_reader_settings:saveSetting("offlinemap_search_result_info",option.id) end,
+        }
+    end
+    items[#items+1] = {text=_("Search result details"),sub_item_table=result_options}
     return {text=_("Offline maps"), sorting_hint="setting", sub_item_table=items}
 end
 

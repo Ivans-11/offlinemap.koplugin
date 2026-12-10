@@ -45,6 +45,7 @@ test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archive
     for _, extension in ipairs({"pmtiles", "gemf", "gpkg"}) do
         local map = Source.open(dir .. "/demo." .. extension)
         eq(map:info().name, mb:info().name); assert(Renderer.supports(map:info()))
+        eq(Source.contains(map,0,0),true)
         for z = 0, 3 do
             for x = 0, 2^z - 1 do
                 for y = 0, 2^z - 1 do eq(map:getTile(z,x,y), mb:getTile(z,x,y)) end
@@ -101,6 +102,7 @@ test("GEMF range ordering, source selection and split volume boundaries", functi
     eq(map:getTile(2,1,0), "A"); eq(map:getTile(2,1,1), "B")
     eq(map:getTile(2,2,0), "C"); eq(map:getTile(2,-2,1), "D")
     eq(map:getTile(2,0,0), nil)
+    eq(Source.contains(map,-45,60),true); eq(Source.contains(map,170,-60),false)
     map:close()
     map = Source.open(path, 9); eq(map:getTile(2,1,0), "E"); map:close()
     assert(not pcall(Source.open, path, 10))
@@ -127,6 +129,8 @@ test("GeoPackage local grids map source levels to XYZ and reject unsupported pro
     for _, name in ipairs({"geographic", "utm"}) do
         map = Source.open(dir .. "/" .. name .. ".gpkg")
         local start = map.start
+        eq(Source.contains(map,require("offlinemap/geo").unproject(start.x,start.y,start.z)),true)
+        eq(Source.contains(map,170,-70),name=="geographic") -- This fixture covers the whole world.
         local request = map:getTile(start.z,math.floor(start.x),math.floor(start.y))
         assert(request.raster_grid); eq(request.level.level,7)
         local mapper = map.grid:mapper(request,256)

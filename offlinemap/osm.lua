@@ -57,6 +57,11 @@ function OSM.open(path)
         for z=math.max(0,meta.z-2),20 do self.zooms[#self.zooms+1]=z end
         self.start={z=meta.z,x=meta.x*2^meta.z,y=meta.y*2^meta.z}
         self.skipped=meta.skipped
+        if meta.minx and meta.miny and meta.maxx and meta.maxy then
+            local west,north=Geo.unproject(meta.minx,meta.miny,0)
+            local east,south=Geo.unproject(meta.maxx,meta.maxy,0)
+            self.bounds={west,south,east,north}
+        end
         self.name=path:match('([^/]+)$') or 'OSM Map'
     end)
     if not ok then self:close();error(err,0) end
@@ -161,7 +166,7 @@ function OSM:eachPlace(visit)
     return self.skipped
 end
 function OSM:info()
-    return {name=self.name,format=self.format,kind=self.kind,zooms=self.zooms,attribution='© OpenStreetMap contributors',skipped=self.skipped}
+    return {name=self.name,format=self.format,kind=self.kind,zooms=self.zooms,attribution='© OpenStreetMap contributors',skipped=self.skipped,bounds=self.bounds}
 end
 function OSM:close() if self.db then self.db:close();self.db=nil end end
 return OSM

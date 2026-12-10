@@ -180,6 +180,7 @@ function PMTiles.open(path)
         end
         check(#self.zooms > 0, "No tiles found at supported zoom levels (0–22).")
         local lon, lat, wanted = coordinate(h, 120), coordinate(h, 124), h:byte(119)
+        self.bounds = {coordinate(h, 103), coordinate(h, 107), coordinate(h, 111), coordinate(h, 115)}
         if lon < -180 or lon > 180 or lat < -90 or lat > 90 then
             lon = (coordinate(h, 103) + coordinate(h, 111)) / 2
             lat = (coordinate(h, 107) + coordinate(h, 115)) / 2
@@ -199,7 +200,7 @@ function PMTiles:info()
     local name, attribution = self.metadata.name, self.metadata.attribution
     if type(name) ~= "string" or not name:find("%S") then name = "PMTiles Map" end
     return { name = name, format = self.format, kind = self.kind, zooms = self.zooms,
-        attribution = type(attribution) == "string" and attribution or nil }
+        attribution = type(attribution) == "string" and attribution or nil, bounds = self.bounds }
 end
 function PMTiles:tileData(entry)
     check(entry.offset <= self.tile_length and entry.length <= self.tile_length - entry.offset)

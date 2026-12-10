@@ -61,6 +61,7 @@ local function run(viewer, query)
     local lowercase = require("util").stringLower
     local lon, lat = Geo.unproject(viewer.model.x, viewer.model.y, viewer.model.z)
     local center = {lon=lon,lat=lat}
+    local show_distance = Settings.get("search_result_info") == "distance"
     local result = Search.find(path,query,language,lowercase,center,map_id,{
         search_map=false, favorites=Settings.get("search_favorites") and viewer.favorites or nil,
     })
@@ -81,9 +82,16 @@ local function run(viewer, query)
         local list = {}
         for i=1,#result.items do
             local place = result.items[i]
+            local detail
+            if show_distance then
+                local meters = math.floor(Geo.distance(lon,lat,place.lon,place.lat)+0.5)
+                detail = meters < 1000 and string.format("%d m",meters) or string.format("%.1f km",meters/1000)
+            else
+                detail = string.format("%.4f, %.4f",place.lat,place.lon)
+            end
             list[#list+1] = {
                 text=place.favorite and _.format("Favorite: %s",place.text) or place.text,
-                mandatory=string.format("%.4f, %.4f",place.lat,place.lon),
+                mandatory=detail,
                 callback=function()
                     if viewer.closed or closed then return end
                     close()
@@ -100,6 +108,9 @@ local function run(viewer, query)
     end
     local function display(note)
         if closed or viewer.closed then return end
+        if show_distance and #result.items > 0 then
+            note = _("Distances from map center.") .. (note ~= "" and "\n" .. note or "")
+        end
         if #result.items == 0 then
             UIManager:show(InfoMessage:new{text=note ~= "" and note or _("No matching places found.")})
         elseif menu then
@@ -171,6 +182,25 @@ local function run(viewer, query)
         if #result.items == 0 then note=_("No matching places found.") .. (note ~= "" and "\n" .. note or "") end
         display(note)
     end)
+end
+
+function Search.showMenu(viewer)
+    local UIManager = require("ui/uimanager")
+    local menu
+    menu = require("ui/widget/buttondialog"):new{
+        modal=true, title=_("Search"),
+        buttons={
+            {{text=_("Search places"), enabled=Search.available(viewer), callback=function()
+                UIManager:close(menu)
+                Search.show(viewer)
+            end}},
+            {{text=_("Go to coordinates"), callback=function()
+                UIManager:close(menu)
+                require("offlinemap/coordinates").show(viewer)
+            end}},
+        },
+    }
+    UIManager:show(menu)
 end
 
 function Search.show(viewer)

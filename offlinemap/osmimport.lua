@@ -234,7 +234,8 @@ function Import.build(db,path)
     if bounds then minx,miny,maxx,maxy=unpack(bounds) end
     local z=Geo.clamp(math.floor(math.log(1/math.max(maxx-minx,maxy-miny,1/2^18))/math.log(2)),0,18)
     local meta=db:prepare('INSERT INTO metadata VALUES(?,?)')
-    for k,v in pairs({x=(minx+maxx)/2,y=(miny+maxy)/2,z=z,skipped=skipped}) do meta:reset():bind(k,tostring(v)):step() end
+    for k,v in pairs({x=(minx+maxx)/2,y=(miny+maxy)/2,z=z,skipped=skipped,
+        minx=minx,miny=miny,maxx=maxx,maxy=maxy}) do meta:reset():bind(k,tostring(v)):step() end
     meta:close()
     db:exec('DROP TABLE nodes; DROP TABLE refs; DROP TABLE ways; DROP TABLE objectnames; DROP TABLE relations; DROP TABLE members; DROP TABLE consumed; COMMIT; VACUUM;')
 end

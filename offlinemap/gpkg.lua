@@ -97,6 +97,12 @@ function GPKG.open(path, layer)
     return self
 end
 function GPKG:getTile(z,x,y) return self.grid:tile(z,x,y) end
+function GPKG:contains(lon,lat)
+    local x,y = self.crs.forward(lon,lat)
+    if not x then return false end
+    local b = self.grid.bounds
+    return x >= b.minx and x <= b.maxx and y >= b.miny and y <= b.maxy
+end
 function GPKG:readTile(level,x,y)
     local row = self.tile_stmt:reset():bind(level.level, x, y):step()
     local blob = row and row[1]

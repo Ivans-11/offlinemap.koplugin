@@ -15,6 +15,13 @@ function Geo.unproject(x, y, z)
     return x / 2 ^ z * 360 - 180, math.atan((math.exp(a) - math.exp(-a)) / 2) * 180 / math.pi
 end
 function Geo.tmsRow(y, z) return 2 ^ z - 1 - y end
+-- Great-circle distance in meters; haversine stays accurate for nearby places.
+function Geo.distance(lon1, lat1, lon2, lat2)
+    local rad = math.pi / 180
+    local a = math.sin((lat2-lat1)*rad/2)^2
+        + math.cos(lat1*rad)*math.cos(lat2*rad)*math.sin((lon2-lon1)*rad/2)^2
+    return 2 * 6371008.8 * math.asin(math.sqrt(Geo.clamp(a,0,1)))
+end
 -- Local ground scale of the common Web Mercator view, regardless of source CRS.
 function Geo.scaleBar(lat, z, tile_size, max_width)
     local meters_per_pixel = 2 * math.pi * 6378137
@@ -39,5 +46,20 @@ function Geo.numbers(value, count)
     end
     if #result ~= count then return nil end
     return result
+end
+-- Optional geographic bounds: west, south, east, north. Nil means unknown.
+function Geo.inBounds(bounds, lon, lat)
+    if type(bounds) == "string" then bounds = Geo.numbers(bounds,4) end
+    if type(bounds) ~= "table" then return end
+    for i=1,4 do if not Geo.finite(bounds[i]) then return end end
+    local west,south,east,north = unpack(bounds)
+    if math.abs(west)>180 or math.abs(east)>180 or south < -90 or north > 90
+        or south >= north or west == east then return end
+    local function longitudeInside(value)
+        if west > east then return value >= west or value <= east end
+        return value >= west and value <= east
+    end
+    return lat >= south and lat <= north and (longitudeInside(lon)
+        or math.abs(lon)==180 and longitudeInside(-lon))
 end
 return Geo

@@ -138,6 +138,15 @@ end
 function GEMF:info()
     return {name=self.selected.name, format=self.format, kind=self.kind, zooms=self.zooms}
 end
+function GEMF:contains(lon,lat)
+    local Geo = require("offlinemap/geo")
+    for _, r in ipairs(self.ranges) do
+        local x,y = Geo.project(lon,lat,r.z)
+        if (x >= r.x0 and x <= r.x1+1 or math.abs(lon)==180 and
+            (r.x0==0 or r.x1+1==2^r.z)) and y >= r.y0 and y <= r.y1+1 then return true end
+    end
+    return false
+end
 function GEMF.list(path)
     local map = GEMF.open(path)
     local maps = map.maps

@@ -67,6 +67,7 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     assert(not Source.ready(path)) -- old caches lack road/place classes and must be rebuilt
     Source.prepare(path)
     local map=Source.open(path)
+    eq(Source.contains(map,0,0),true); eq(Source.contains(map,170,70),false)
     near(map.start.x/2^map.start.z,0.5);near(map.start.y/2^map.start.z,0.5)
     eq(tonumber(map.db:rowexec('SELECT count(*) FROM features')),3);eq(map.skipped,2)
     eq(map.db:rowexec("SELECT class FROM features WHERE layer='transportation'"),'path')

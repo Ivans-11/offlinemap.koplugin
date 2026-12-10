@@ -8,6 +8,7 @@
 -- Optional ready(path)/prepare(path) build a persistent cache before interactive opening.
 -- Multi-map containers additionally expose list(path): { {id, name}, ... }.
 -- open(path, id) selects a map; omitting id selects the first one for covers.
+-- Coverage is advisory: contains(lon,lat) or info().bounds (W,S,E,N); nil means unknown.
 local _ = require("offlinemap/i18n")
 local Source = { formats = {
     {extension="pbf", provider="osm", mimetype="application/vnd.openstreetmap.data+pbf"},
@@ -35,6 +36,10 @@ function Source.open(path, id) return provider(path).open(path, id) end
 function Source.list(path)
     local module = provider(path)
     if module.list then return module.list(path) end
+end
+function Source.contains(map, lon, lat)
+    if map.contains then return map:contains(lon,lat) end
+    return require("offlinemap/geo").inBounds(map:info().bounds,lon,lat)
 end
 -- Normalize searchable content before it reaches the format-independent index.
 function Source.searchable(map) return map.kind == "vector" or map.searchable == true end

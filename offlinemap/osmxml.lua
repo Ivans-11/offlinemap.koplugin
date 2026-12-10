@@ -23,9 +23,10 @@ local function decode(s)
     end))
 end
 function XML.read(file,start,finish)
-    local buffer, eof, stack = "",false,{}
+    local buffer, pos, eof, stack = "",1,false,{}
     local root, closed = false,false
     local function more()
+        buffer=buffer:sub(pos);pos=1
         local chunk=file:read(32768)
         if chunk then buffer=buffer..chunk else eof=true end
         check(#buffer <= 131072)
@@ -33,35 +34,35 @@ function XML.read(file,start,finish)
     more()
     buffer=buffer:gsub('^\239\187\191','')
     while true do
-        local first=buffer:find('<',1,true)
+        local first=buffer:find('<',pos,true)
         if not first then
-            check(not buffer:find('%S'))
-            buffer=""
+            check(not buffer:sub(pos):find('%S'))
+            buffer="";pos=1
             if eof then break end
             more()
         else
-            check(not buffer:sub(1,first-1):find('%S'))
-            buffer=buffer:sub(first)
+            check(not buffer:sub(pos,first-1):find('%S'))
+            pos=first
             local stop
-            if buffer:sub(1,4)=='<!--' then
-                stop=buffer:find('-->',5,true)
+            if buffer:sub(pos,pos+3)=='<!--' then
+                stop=buffer:find('-->',pos+4,true)
                 if stop then stop=stop+2 end
-            elseif buffer:sub(1,2)=='<?' then
-                stop=buffer:find('?>',3,true)
+            elseif buffer:sub(pos,pos+1)=='<?' then
+                stop=buffer:find('?>',pos+2,true)
                 if stop then stop=stop+1 end
             else
                 local quote
-                for i=2,#buffer do
-                    local c=buffer:sub(i,i)
+                for i=pos+1,#buffer do
+                    local c=buffer:byte(i)
                     if quote then if c==quote then quote=nil end
-                    elseif c=='"' or c=="'" then quote=c
-                    elseif c=='>' then stop=i; break end
+                    elseif c==34 or c==39 then quote=c
+                    elseif c==62 then stop=i; break end
                 end
             end
             if not stop then check(not eof); more()
             else
-                local token=buffer:sub(1,stop)
-                buffer=buffer:sub(stop+1)
+                local token=buffer:sub(pos,stop)
+                pos=stop+1
                 if token:sub(1,4)=='<!--' then -- ignore comments
                 elseif token:sub(1,2)=='<?' then check(not root and token:match('^<%?xml%s'))
                 elseif token:sub(1,2)=='</' then

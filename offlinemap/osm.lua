@@ -91,6 +91,8 @@ function OSM:toSVG(tile,size,language)
             count=count+1
             if count>max_features then error(_.format('Tile exceeds the feature limit (%d).',max_features),0) end
             local kind,layer=tonumber(row[2]),row[3]
+            local style=Style.path(layer,kind,row[7],tile.z)
+            local priority,font_delta=Style.label(layer,kind,row[7],tile.z)
             local path,anchor={},nil
             for ring in row[4]:gmatch('[^|]+') do
                 local first,px,py=true,nil,nil
@@ -98,22 +100,22 @@ function OSM:toSVG(tile,size,language)
                     vertices=vertices+1
                     if vertices>max_vertices then error(_.format('Tile exceeds the vertex limit (%d).',max_vertices),0) end
                     x,y=(tonumber(x)*n-tile.x)*size,(tonumber(y)*n-tile.y)*size
-                    if kind==1 then path[#path+1]=string.format('M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z',x-2,y)
-                    else path[#path+1]=string.format('%s%.2f %.2f',first and 'M' or 'L',x,y) end
-                    if kind==2 and px then anchor=Style.lineAnchor(anchor,px,py,x,y,size) end
+                    if style then
+                        if kind==1 then path[#path+1]=string.format('M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z',x-2,y)
+                        else path[#path+1]=string.format('%s%.2f %.2f',first and 'M' or 'L',x,y) end
+                    end
+                    if priority and style and kind==2 and px then anchor=Style.lineAnchor(anchor,px,py,x,y,size) end
                     px,py=x,y
                     first=false
                 end
-                if kind==3 then path[#path+1]='Z' end
+                if style and kind==3 then path[#path+1]='Z' end
             end
-            local style=Style.path(layer,kind,row[7],tile.z)
             if style then
                 local element='<path '..style..' d="'..table.concat(path,' ')..'"/>'
                 bytes=bytes+#element
                 if bytes>4*1024*1024-512 then error(_("Rendered tile exceeds the 4 MiB SVG limit."),0) end
                 parts[#parts+1]=element
             end
-            local priority,font_delta=Style.label(layer,kind,row[7],tile.z)
             if priority and (style or kind==1) then
                 local x,y=(tonumber(row[5])*n-tile.x)*size,(tonumber(row[6])*n-tile.y)*size
                 if kind==2 then x,y=anchor and anchor.x or -1,anchor and anchor.y or -1 end

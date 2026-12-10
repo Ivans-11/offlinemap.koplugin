@@ -7,7 +7,8 @@ local function freeTile(item)
 end
 function Model.new(provider, renderer, saved)
     local self = setmetatable({ provider = provider, renderer = renderer,
-        cache = LRU.new(48, 2 * 1024 * 1024, true), tile_size = 256 }, Model)
+        cache = LRU.new(48, 2 * 1024 * 1024, true), tile_size = 256,
+        labels = require("offlinemap/labels").new() }, Model)
     self:reset()
     if type(saved) == "table" and Geo.finite(saved.z) and Geo.finite(saved.x) and Geo.finite(saved.y) then
         for _, z in ipairs(provider.zooms) do
@@ -123,11 +124,13 @@ function Model:paintTo(bb, x, y, width, height)
             end
         end
     end
-    local ok, err = pcall(require("offlinemap/labels").paint, bb, labels, x, y, width, height)
-    if not ok then self.last_error = tostring(err) end
+    local view = table.concat({self.z,left,top},'/')
+    local ok, err = pcall(self.labels.paint, self.labels, bb, labels, x, y, width, height, view)
+    if not ok then self.labels:clear(); self.last_error = tostring(err) end
     return drawn, missing
 end
 function Model:close()
+    self.labels:clear()
     self.cache:clear()
     self.provider:close()
 end

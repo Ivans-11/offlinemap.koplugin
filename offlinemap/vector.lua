@@ -48,7 +48,7 @@ local function delta(r)
     return -(value + 1) / 2
 end
 
-local function geometry(data, kind, extent, size, budget, points_only)
+local function geometry(data, kind, extent, size, budget, emit_path, want_anchor)
     local r, parts = reader(data), {}
     local x, y, vertices, open, start = 0, 0, 0, false, 1
     local anchor, previous_x, previous_y
@@ -66,7 +66,8 @@ local function geometry(data, kind, extent, size, budget, points_only)
             -- Legacy MVT producers repeat ClosePath or give it a zero count.
             -- Degenerate rings can arise after quantization; drop only that ring.
             if open then
-                if vertices >= 3 then parts[#parts + 1] = "Z"
+                if vertices >= 3 then
+                    if emit_path then parts[#parts + 1] = "Z" end
                 else for i = #parts, start, -1 do parts[i] = nil end end
             end
             open = false
@@ -89,18 +90,20 @@ local function geometry(data, kind, extent, size, budget, points_only)
                 vertices = vertices + 1
                 local px, py = x * scale, y * scale
                 if kind == 1 then
-                    if not anchor and px >= 0 and px < size and py >= 0 and py < size then
+                    if want_anchor and not anchor and px >= 0 and px < size and py >= 0 and py < size then
                         anchor = { x = px, y = py }
                     end
-                    if not points_only then
+                    if emit_path then
                         parts[#parts + 1] = string.format("M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z", px - 2, py)
                     end
                 else
-                    if kind == 2 and previous_x then
+                    if want_anchor and kind == 2 and previous_x then
                         anchor = Style.lineAnchor(anchor, previous_x, previous_y, px, py, size)
                     end
                     previous_x, previous_y = px, py
-                    parts[#parts + 1] = string.format("%s%.2f %.2f", op == 1 and "M" or "L", px, py)
+                    if emit_path then
+                        parts[#parts + 1] = string.format("%s%.2f %.2f", op == 1 and "M" or "L", px, py)
+                    end
                 end
             end
         end
@@ -201,14 +204,16 @@ function Vector.toSVG(data, size, language, zoom)
     local budget = { points = 0, max_points = Settings.get("vertices") }
     eachFeature(data, Settings.get("features"), function(name, extent, kind, commands, tags, keys, values)
         if kind == 0 then return end
-        local path, anchor = geometry(commands, kind, extent, size, budget)
         local text, rank, class = featureProperties(tags, keys, values, language)
         local style = Style.path(name, kind, class, zoom)
+        local priority, font_delta = Style.label(name, kind, class, zoom)
+        local want_anchor = text and priority and (style or kind == 1)
+        -- Still validate hidden geometry and count its vertices, but do not format SVG.
+        local path, anchor = geometry(commands, kind, extent, size, budget, style ~= nil, want_anchor)
         if path ~= "" and style then
             local group = groups[4 - kind] -- areas, then lines, then points
             group[#group + 1] = '<path ' .. style .. ' d="' .. path .. '"/>'
         end
-        local priority, font_delta = Style.label(name, kind, class, zoom)
         if anchor and text and priority and (style or kind == 1) then
             anchor.text, anchor.rank = text, rank
             anchor.place = Style.category(name, class) == "place"
@@ -243,7 +248,7 @@ function Vector.places(data)
             end
         end
         if not first then return end
-        local _, anchor = geometry(commands, kind, extent, 1, budget, true)
+        local _, anchor = geometry(commands, kind, extent, 1, budget, false, true)
         if anchor then
             anchor.text, anchor.names = names[""] or names.en or first, names
             anchor.precision = 1 / extent

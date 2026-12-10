@@ -92,19 +92,34 @@ function Grid:mapper(request, size)
             ys[i] = (bounds.maxy-select(2,crs.forward(0,ys[i])))/level.py
         end
     end
-    return function(x,y)
-        local px,py
-        if crs.separable then px,py = xs[x],ys[y]
-        else
-            local sx,sy = crs.forward(xs[x],ys[y])
-            if not sx then return end
-            px,py = (sx-bounds.minx)/level.px,(bounds.maxy-sy)/level.py
+    local width, height = level.width*level.tw, level.height*level.th
+    if crs.separable then
+        -- Independent axes need rounding/bounds checks only once per row or column.
+        local cols, rows = {}, {}
+        local function pixel(value, limit, tile_size)
+            if not Geo.finite(value) then return end
+            value = math.floor(value+1e-7)
+            if value < 0 or value >= limit then return end
+            local tile = math.floor(value/tile_size)
+            return tile, math.floor(value-tile*tile_size)
         end
+        for i=0,size-1 do
+            cols[i], xs[i] = pixel(xs[i],width,level.tw)
+            rows[i], ys[i] = pixel(ys[i],height,level.th)
+        end
+        return function(x,y)
+            if cols[x] and rows[y] then return cols[x],rows[y],xs[x],ys[y] end
+        end
+    end
+    return function(x,y)
+        local sx,sy = crs.forward(xs[x],ys[y])
+        if not sx then return end
+        local px,py = (sx-bounds.minx)/level.px,(bounds.maxy-sy)/level.py
         if not Geo.finite(px) or not Geo.finite(py) then return end
         -- Round-off at exact pixel boundaries must not select the previous pixel.
         px,py = math.floor(px+1e-7),math.floor(py+1e-7)
         if px < 0 or py < 0
-            or px >= level.width*level.tw or py >= level.height*level.th then return end
+            or px >= width or py >= height then return end
         local col,row = math.floor(px/level.tw),math.floor(py/level.th)
         return col,row,math.floor(px-col*level.tw),math.floor(py-row*level.th)
     end

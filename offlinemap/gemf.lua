@@ -60,11 +60,18 @@ function GEMF.open(path, source)
         check(#self.maps > 0, "No tiles found at supported zoom levels (0–22).")
         self.selected = source == nil and self.maps[1] or sources[source]
         check(self.selected and self.selected.available, "Map source is unavailable.")
-        local levels = {}
-        for i = #self.ranges, 1, -1 do
-            local r = self.ranges[i]
-            if r.source ~= self.selected.id then table.remove(self.ranges, i) else levels[r.z] = true end
+        local levels, selected = {}, {}
+        self.ranges_by_zoom = {}
+        for _, r in ipairs(self.ranges) do
+            if r.source == self.selected.id then
+                selected[#selected + 1] = r
+                levels[r.z] = true
+                local ranges = self.ranges_by_zoom[r.z] or {}
+                ranges[#ranges + 1] = r
+                self.ranges_by_zoom[r.z] = ranges
+            end
         end
+        self.ranges = selected
         for z = 0, 22 do if levels[z] then self.zooms[#self.zooms + 1] = z end end
         for _, r in ipairs(self.ranges) do
             if r.z == self.zooms[1] then
@@ -110,21 +117,19 @@ end
 function GEMF:getTile(z, x, y)
     if y < 0 or y >= 2^z then return nil end
     x = x % 2^z
-    for _, r in ipairs(self.ranges) do
-        if r.z == z and x >= r.x0 and x <= r.x1 and y >= r.y0 and y <= r.y1 then
+    for _, r in ipairs(self.ranges_by_zoom[z] or {}) do
+        if x >= r.x0 and x <= r.x1 and y >= r.y0 and y <= r.y1 then
             return self:tileData(r, x, y)
         end
     end
 end
 function GEMF:eachTile(visit)
     for i = #self.zooms, 1, -1 do
-        for _, r in ipairs(self.ranges) do
-            if r.z == self.zooms[i] then
-                for x = r.x0, r.x1 do
-                    for y = r.y0, r.y1 do
-                        local data = self:tileData(r, x, y)
-                        if data and visit(r.z, x, y, data) == false then return end
-                    end
+        for _, r in ipairs(self.ranges_by_zoom[self.zooms[i]]) do
+            for x = r.x0, r.x1 do
+                for y = r.y0, r.y1 do
+                    local data = self:tileData(r, x, y)
+                    if data and visit(r.z, x, y, data) == false then return end
                 end
             end
         end

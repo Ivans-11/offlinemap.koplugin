@@ -86,10 +86,11 @@ test("tile cache avoids repeated reads and frees images on eviction and close", 
 end)
 
 test("viewport labels cross tile seams, avoid overlap and reuse cached anchors", function()
-    local painted, reads, freed = {}, 0, 0
+    local painted, reads, freed, created = {}, 0, 0, 0
     local restore = T.stubModules{
         ["ui/font"]={getFace=function() return {} end},
         ["ui/widget/textwidget"]={new=function(_, config)
+            created=created+1
             return {
                 getSize=function() return {w=60,h=14} end,
                 paintTo=function(_, _, x, y) painted[#painted+1]={text=config.text,x=x,y=y} end,
@@ -109,14 +110,22 @@ test("viewport labels cross tile seams, avoid overlap and reuse cached anchors",
     model:paintTo(bb,10,20,512,256)
     eq(reads,2); eq(#painted,1); eq(painted[1].text,"Town")
     assert(painted[1].x < 266 and painted[1].x+60 > 266) -- text spans the tile boundary
-    local first_x, shaped = painted[1].x, freed
+    local first_x, shaped = painted[1].x, created
     painted={}
     model:paintTo(bb,10,20,512,256)
-    eq(reads,2); eq(#painted,1); eq(painted[1].x,first_x); eq(freed,shaped*2)
+    eq(reads,2); eq(#painted,1); eq(painted[1].x,first_x); eq(created,shaped)
+    local previous_settings = G_reader_settings
+    G_reader_settings = {readSetting=function(_, key) if key == "offlinemap_label_size" then return 18 end end}
+    model:paintTo(bb,10,20,512,256)
+    assert(created>shaped); shaped=created
+    model:paintTo(bb,10,20,500,256)
+    assert(created>shaped)
+    G_reader_settings = previous_settings
     local fail = T.stubModules{["ui/font"]={getFace=function() error("font unavailable") end}}
+    model:pan(1,0) -- changed view invalidates the retained label layout
     model:paintTo(bb,10,20,512,256)
     assert(model.last_error:find("font unavailable",1,true)); fail()
-    model:close(); restore()
+    model:close(); eq(freed,created); restore()
 end)
 
 local readFixture = T.readFixture

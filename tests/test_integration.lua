@@ -91,6 +91,10 @@ test("settings menu registration and independent per-map metadata", function()
             eq(Settings.get(key), spin.default_value)
         end
     end
+    local toggle = menu_items.offlinemap.sub_item_table[5]
+    assert(toggle.checked_func())
+    toggle.callback(); assert(not toggle.checked_func())
+    toggle.callback(); assert(toggle.checked_func())
     G_reader_settings = previous_settings
     -- Cancelling preparation opens no viewer; errors are reported; success resumes opening.
     local before=viewer
@@ -180,10 +184,18 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
     local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
     viewer:init()
-    assert(not viewer.buttons.buttons[1][3].enabled)
+    local search_enabled = viewer.buttons.buttons[1][3].enabled_func
+    assert(not search_enabled())
+    viewer.favorites = {{name="Home", z=2, x=2, y=2}}
+    assert(search_enabled())
+    local previous_settings = G_reader_settings
+    G_reader_settings = {readSetting=function(_, key) if key == "offlinemap_search_favorites" then return false end end}
+    assert(not search_enabled())
     local points = Model.new(require("offlinemap/mapsource").open(dir .. "/places.gpkg"), {})
     local point_viewer = dofile("offlinemap/viewer.lua"):new{model=points}
-    point_viewer:init(); assert(point_viewer.buttons.buttons[1][3].enabled); points:close()
+    point_viewer:init(); assert(point_viewer.buttons.buttons[1][3].enabled_func()); points:close()
+    G_reader_settings = previous_settings
+    viewer.favorites = {}; assert(not search_enabled())
     local function key(name)
         local binding = viewer.key_events[name]
         assert(viewer["on" .. (binding.event or name)](viewer, binding.args))

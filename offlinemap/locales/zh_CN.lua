@@ -100,6 +100,8 @@ return {
     ["Cannot open map:\n%s"] = "无法打开地图：\n%s",
     ["Cannot save map settings. Check that the metadata location is writable."] = "无法保存地图设置，请检查元数据保存位置是否可写。",
     ["Favorites"] = "收藏",
+    ["Include favorites in search"] = "搜索包含收藏位置",
+    ["Favorite: %s"] = "收藏：%s",
     ["Save current position"] = "收藏当前位置",
     ["Edit favorite"] = "编辑收藏",
     ["Hold a favorite to rename or delete it."] = "长按收藏项可重命名或删除。",

@@ -36,6 +36,34 @@ test("search index reuse, invalidation, translations and ranking before limiting
     eq(found.items[1].text, "Park"); eq(found.items[2].text, "Park")
     assert(math.abs(found.items[1].lon) < math.abs(found.items[2].lon))
     assert(found.items[3].text:find("^Parkside"))
+    -- Favorites reuse the same search entry point, but need no map-name index.
+    local favorites = {
+        {name="Old Park .*",z=2,x=2,y=2}, {name="Parkside",z=2,x=2,y=2},
+        {name="Park",z=2,x=3,y=2}, {name="PARK",z=3,x=4,y=4},
+    }
+    local options = {search_map=false,favorites=favorites}
+    local function find_favorites(query)
+        return Search.find(dir .. "/tms.mbtiles",query,"en",string.lower,center,nil,options)
+    end
+    local favorite_matches = find_favorites(" park ")
+    eq(#favorite_matches.items,4)
+    for i, name in ipairs({"PARK","Park","Parkside","Old Park .*"}) do
+        eq(favorite_matches.items[i].text,name); assert(favorite_matches.items[i].favorite)
+    end
+    eq(favorite_matches.items[1].z,3); eq(favorite_matches.items[1].x,4); eq(favorite_matches.items[1].y,4)
+    eq(#find_favorites(".*").items,1) -- literal matching also applies to favorites
+    favorites[1].name = "自强路"; eq(#find_favorites("自强").items,1)
+    table.remove(favorites,1); eq(#find_favorites("自强").items,0)
+    options.search_map = true
+    local combined = Search.find(path,"park","en",string.lower,center,nil,options)
+    eq(#combined.items,50); assert(combined.limited)
+    eq(combined.items[1].text,"PARK")
+    for i=1,47 do -- preserve map result order
+        eq(combined.items[i+3].text,found.items[i].text)
+        eq(combined.items[i+3].lon,found.items[i].lon)
+    end
+    options.favorites, options.search_map = nil, false
+    eq(#find_favorites("park").items,0)
     -- Index hits do not read or decompress source tiles, even after language changes.
     local eachTile = MBTiles.eachTile
     MBTiles.eachTile = function() error("unexpected map scan") end

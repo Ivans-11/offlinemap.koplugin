@@ -50,8 +50,74 @@ test("search dialog displays favorites and restores their saved view", function(
     eq(#shown.item_table,1); eq(shown.item_table[1].text,"收藏：自强收藏")
     shown.item_table[1].callback()
     eq(model.z,3); eq(model.x,2.125); eq(model.y,2.5)
-    enabled=false; submit(); eq(shown.text,"未找到匹配的地点。\n")
+    enabled=false; submit(); eq(shown.text,"未找到匹配的地点。")
     model:close(); restore(); G_reader_settings=previous_settings
+end)
+test("background search preserves favorites on failure and cancels on selection or close", function()
+    local shown, delayed, worker, task, owner
+    local UI = {
+        show=function(_, item) shown=item end,
+        close=function(_, item) if item.onCloseWidget then item:onCloseWidget() end end,
+        scheduleIn=function(_, _, fn) delayed=fn end,
+        unschedule=function(_, fn) if delayed==fn then delayed=nil end end,
+    }
+    local function resume(...)
+        local ok, err = coroutine.resume(worker,...); assert(ok,err)
+    end
+    local widget={new=function(_, config) return config end}
+    local menu={onCloseWidget=function() end,new=function(_, config)
+        config.title_bar={setSubTitle=function(_, text) config.subtitle=text end}
+        config.selected={x=1,y=2}; config.page=1
+        config.updateItems=function() config.selected={x=1,y=1} end
+        config.moveFocusTo=function(_, x,y) config.selected={x=x,y=y} end
+        return config
+    end}
+    local restore=T.stubModules{
+        ["ui/uimanager"]=UI, ["ui/widget/menu"]=menu,
+        ["ui/widget/infomessage"]=widget,["ui/widget/trapwidget"]=widget,
+        ["ui/widget/inputdialog"]={new=function(_, config)
+            config.getInputText=function() return "Home" end
+            config.onShowKeyboard=function() end; return config
+        end},
+        ["ui/trapper"]={wrap=function(_, fn) worker=coroutine.create(fn); resume() end,
+            dismissableRunInSubprocess=function(_, fn, o)
+                task,owner=fn,o; o.dismiss_callback=function() resume(false) end
+                return coroutine.yield()
+            end},
+        ["offlinemap/searchindex"]={ready=function() return false end, open=function()
+            return {find=function() return {items={{text="Home park",z=3,lon=0,lat=0}},skipped=0,limited=false} end,
+                close=function() end}
+        end},
+        util={stringLower=string.lower},device={screen={getWidth=function() return 600 end}},logger={warn=function() end},
+    }
+    local previous=G_reader_settings
+    G_reader_settings={readSetting=function(_, key) if key=="language" then return "en" end end}
+    local model=Model.new(MBTiles.open(dir.."/tms.mbtiles"),{})
+    model.provider.kind="vector"
+    local viewer={model=model,favorites={{name="Home",z=3,x=2,y=2}},refresh=function() end}
+    local function submit()
+        require("offlinemap/search").show(viewer); shown.buttons[1][2].callback(); return shown
+    end
+    local result=submit()
+    eq(result.item_table[1].text,"Favorite: Home"); eq(coroutine.status(worker),"suspended")
+    resume(true,task())
+    eq(result.item_table[2].text,"Home park"); eq(result.selected.y,2); eq(delayed,nil)
+    result=submit(); resume(true,false,"index failed")
+    eq(#result.item_table,1); eq(result.subtitle,"Map search failed.")
+    result=submit(); result.item_table[2].callback()
+    eq(#result.item_table,1); assert(result.subtitle:find("cancelled")); eq(coroutine.status(worker),"dead")
+    result=submit(); result.item_table[1].callback()
+    eq(model.z,3); eq(model.x,2); eq(viewer.search_cancel,nil); eq(delayed,nil)
+    result=submit(); UI:close(result)
+    eq(coroutine.status(worker),"dead"); eq(viewer.search_cancel,nil)
+    viewer.favorites={}; submit(); resume(true,task())
+    eq(shown.item_table[1].text,"Home park"); eq(delayed,nil) -- fast search never shows a trap
+    submit(); viewer.closed=true; viewer.search_cancel()
+    eq(coroutine.status(worker),"dead"); eq(delayed,nil); viewer.closed=nil
+    submit(); delayed()
+    assert(shown.text:find("Building the place index")); shown.dismiss_callback()
+    assert(shown.text:find("Indexing cancelled")); eq(delayed,nil)
+    model:close(); restore(); G_reader_settings=previous
 end)
 test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }

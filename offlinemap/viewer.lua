@@ -32,6 +32,25 @@ function Canvas:paintTo(bb, x, y)
     bb:paintRect(x, y + height - label_height - 6, width, label_height + 6, BB.COLOR_WHITE)
     label:paintTo(bb, x + 6, y + height - label_height - 3)
     label:free()
+
+    local margin = Device.screen:scaleBySize(10)
+    local distance, bar_width = Geo.scaleBar(lat, model.z, model.tile_size,
+        math.min(Device.screen:scaleBySize(100), width / 3))
+    local text = distance >= 1000 and string.format("%g km", distance / 1000)
+        or string.format("%g m", distance)
+    local scale = TextWidget:new{ text = text, face = Font:getFace("cfont", 12), padding = 0 }
+    local dimen = scale:getSize()
+    local stroke = Device.screen:scaleBySize(2)
+    local tick = Device.screen:scaleBySize(6)
+    local bottom = y + height - label_height - 6 - margin
+    local left = x + margin
+    bb:paintRect(left - stroke, bottom - tick - dimen.h - stroke,
+        math.max(bar_width + stroke, dimen.w) + 2 * stroke, tick + dimen.h + 2 * stroke, BB.COLOR_WHITE)
+    scale:paintTo(bb, left, bottom - tick - dimen.h)
+    scale:free()
+    bb:paintRect(left, bottom - stroke, bar_width + stroke, stroke, BB.COLOR_BLACK)
+    bb:paintRect(left, bottom - tick, stroke, tick, BB.COLOR_BLACK)
+    bb:paintRect(left + bar_width, bottom - tick, stroke, tick, BB.COLOR_BLACK)
 end
 
 local Viewer = InputContainer:extend{
@@ -272,6 +291,7 @@ end
 function Viewer:onCloseWidget()
     if self.closed then return end
     self.closed = true
+    if self.search_cancel then self.search_cancel() end
     -- UIManager emits FlushSettings before CloseWidget, and on suspend/exit.
     self.model:close()
     self:free()

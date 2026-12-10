@@ -56,9 +56,9 @@ local function build(db, path, stamp, lowercase, map_id)
     return skipped
 end
 
-function Index.open(path, lowercase, map_id)
+function Index.open(path, lowercase, map_id, cached_only)
     local directory = require("datastorage"):getDataDir() .. "/cache/offlinemap"
-    require("util").makePath(directory)
+    if not cached_only then require("util").makePath(directory) end
     local filename = directory .. "/" .. require("ffi/sha2").md5(map_id == nil and path or path .. "\0" .. tostring(map_id)) .. ".sqlite3"
     local stamp = signature(path)
     local db, skipped
@@ -70,6 +70,7 @@ function Index.open(path, lowercase, map_id)
     end)
     if not ready then
         if db then db:close(); db = nil end
+        if cached_only then return nil end
         -- A cancelled build only leaves this disposable file, never a partial index.
         local temporary = filename .. ".part"
         os.remove(temporary)
@@ -88,6 +89,12 @@ function Index.open(path, lowercase, map_id)
     end
     db:exec("PRAGMA cache_size=-1024")
     return setmetatable({ db = db, skipped = tonumber(skipped), reused = ready }, Index)
+end
+
+function Index.ready(path, map_id)
+    local ok, index = pcall(Index.open, path, nil, map_id, true)
+    if ok and index then index:close(); return true end
+    return false
 end
 
 function Index:find(query, language, lon, lat)

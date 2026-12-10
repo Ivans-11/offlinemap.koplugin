@@ -17,6 +17,18 @@ test("Mercator round trips, poles and TMS conversion", function()
     eq(x, 3); assert(y < 4)
     assert(not Geo.numbers("1,NaN,3", 3))
     assert(not Geo.numbers("1,,3", 3))
+    local distance, pixels = Geo.scaleBar(0, 10, 256, 100)
+    eq(distance, 10000); eq(pixels, 65)
+    local north, north_pixels = Geo.scaleBar(60, 10, 256, 100)
+    near(north, distance / 2); eq(north_pixels, pixels)
+    local zoomed, zoomed_pixels = Geo.scaleBar(0, 11, 256, 100)
+    near(zoomed, distance / 2); eq(zoomed_pixels, pixels)
+    for _, lat in ipairs({-Geo.max_lat, 0, Geo.max_lat}) do
+        for _, z in ipairs({0, 22}) do
+            local meters, width = Geo.scaleBar(lat, z, 256, 100)
+            assert(meters > 0 and width > 0 and width <= 100)
+        end
+    end
 end)
 test("invalid saved position falls back; zoom preserves location across sparse levels", function()
     local map = MBTiles.open(dir .. "/sparse.mbtiles")

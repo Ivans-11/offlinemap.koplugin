@@ -32,10 +32,14 @@ def create_tiles(out):
         Image.new(mode, (256, 256), (64, 128, 192, 128) if mode == "RGBA" else (64, 128, 192)).save(
             out / f"{name}.webp", lossless=lossless)
     # MVT: water polygon with a hole, a buffered road, and two point features.
-    vector = bytes.fromhex(
-        "1a2f78020a05776174657212211803221d0928281ab0030000b003af03000f0978b7021a00c001c0010000bf010f288002"
-        "1a2378020a0e7472616e73706f72746174696f6e120c18022208092780020ad00400288002"
-        "1a1878020a03706f69120c1801220809505009e002e002288002")
+    road = field(1, b"transportation") + field(5, 256) + field(15, 2)
+    road += field(3, b"class") + field(3, b"name")
+    road += field(4, field(1, b"primary")) + field(4, field(1, b"Main Road"))
+    road += field(2, field(2, bytes([0, 0, 1, 1])) + field(3, 2)
+                  + field(4, bytes.fromhex("092780020ad00400")))
+    vector = (bytes.fromhex("1a2f78020a05776174657212211803221d0928281ab0030000b003af03000f0978b7021a00c001c0010000bf010f288002")
+              + field(3, road)
+              + bytes.fromhex("1a1878020a03706f69120c1801220809505009e002e002288002"))
     (out / "tile.pbf").write_bytes(vector)
     (out / "tile.gz").write_bytes(gzip.compress(vector))
     (out / "oversized.gz").write_bytes(gzip.compress(b"x" * (4 * 1024 * 1024 + 1)))

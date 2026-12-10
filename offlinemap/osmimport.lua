@@ -15,7 +15,7 @@ local function category(tags,closed)
         or tags.water or tags.waterway=='riverbank' or tags.amenity or tags.area=='yes')
     if tags.building then return area and 3 or 2,"building" end
     if tags.natural=='water' or tags.water or tags.waterway then return area and 3 or 2,"water" end
-    if tags.highway or tags.railway then return 2,"transportation" end
+    if tags.highway or tags.railway then return 2,"transportation",tags.highway or "rail" end
     if tags.boundary then return 2,"boundary" end
     if area then return 3,"landuse" end
     if tags.barrier then return 2,"barrier" end
@@ -72,11 +72,11 @@ function Import.build(db,path)
     local max_objects, max_refs = Settings.get("osm_objects"), Settings.get("osm_refs")
     db:exec([[PRAGMA journal_mode=OFF; PRAGMA cache_size=-2048; BEGIN;
         CREATE TABLE nodes(id TEXT PRIMARY KEY,x REAL,y REAL);
-        CREATE TABLE ways(id TEXT PRIMARY KEY,kind INTEGER,layer TEXT);
+        CREATE TABLE ways(id TEXT PRIMARY KEY,kind INTEGER,layer TEXT,class TEXT);
         CREATE TABLE refs(way TEXT,seq INTEGER,node TEXT,PRIMARY KEY(way,seq));
         CREATE TABLE relations(id TEXT PRIMARY KEY,layer TEXT);
         CREATE TABLE members(relation TEXT,seq INTEGER,way TEXT,role TEXT,PRIMARY KEY(relation,seq));
-        CREATE TABLE features(id INTEGER PRIMARY KEY,kind INTEGER,layer TEXT,geometry TEXT,x REAL,y REAL);
+        CREATE TABLE features(id INTEGER PRIMARY KEY,kind INTEGER,layer TEXT,geometry TEXT,x REAL,y REAL,class TEXT);
         CREATE TABLE boxes(id INTEGER PRIMARY KEY,cell TEXT,minx REAL,maxx REAL,miny REAL,maxy REAL);
         CREATE INDEX box_cell ON boxes(cell);
         CREATE TABLE names(id INTEGER,lang TEXT,text TEXT);
@@ -86,16 +86,16 @@ function Import.build(db,path)
     local stmts={}
     local function prepare(sql) local stmt=db:prepare(sql); stmts[#stmts+1]=stmt; return stmt end
     local node=prepare('INSERT INTO nodes VALUES(?,?,?)')
-    local way=prepare('INSERT INTO ways VALUES(?,?,?)')
+    local way=prepare('INSERT INTO ways VALUES(?,?,?,?)')
     local ref=prepare('INSERT INTO refs VALUES(?,?,?)')
     local relation=prepare('INSERT INTO relations VALUES(?,?)')
     local member=prepare('INSERT INTO members VALUES(?,?,?,?)')
-    local feature=prepare('INSERT INTO features VALUES(?,?,?,?,?,?)')
+    local feature=prepare('INSERT INTO features VALUES(?,?,?,?,?,?,?)')
     local box=prepare('INSERT INTO boxes VALUES(?,?,?,?,?,?)')
     local name=prepare('INSERT INTO names VALUES(?,?,?)')
     local seq,objects,references,skipped=0,0,0,0
     local minx,miny,maxx,maxy=1,1,0,0
-    local function add(kind,layer,parts,tags)
+    local function add(kind,layer,parts,tags,class)
         seq=seq+1
         local x0,y0,x1,y1=1,1,0,0
         local encoded={}
@@ -103,7 +103,7 @@ function Import.build(db,path)
             encoded[#encoded+1]=pack(points)
             for _,p in ipairs(points) do x0=math.min(x0,p.x);x1=math.max(x1,p.x);y0=math.min(y0,p.y);y1=math.max(y1,p.y) end
         end
-        feature:reset():bind(seq,kind,layer,table.concat(encoded,'|'),(x0+x1)/2,(y0+y1)/2):step()
+        feature:reset():bind(seq,kind,layer,table.concat(encoded,'|'),(x0+x1)/2,(y0+y1)/2,class or (tags and tags.place)):step()
         local a,b=Import.cell(x0,y0,20),Import.cell(x1,y1,20)
         local length=0
         while length<20 and a:sub(length+1,length+1)==b:sub(length+1,length+1) do length=length+1 end
@@ -167,8 +167,8 @@ function Import.build(db,path)
                 add(1,c.tags.place and 'place' or 'poi',{{{x=c.x,y=c.y}}},c.tags)
             end
         elseif tag=='way' and #c.refs>=2 then
-            local kind,layer=category(c.tags,c.refs[1].id==c.refs[#c.refs].id)
-            way:reset():bind(c.id,kind,layer):step()
+            local kind,layer,class=category(c.tags,c.refs[1].id==c.refs[#c.refs].id)
+            way:reset():bind(c.id,kind,layer,class):step()
             for i,r in ipairs(c.refs) do ref:reset():bind(c.id,i,r.id):step() end
             saveNames('w'..c.id,c.tags)
         elseif tag=='relation' and c.tags.type=='multipolygon' then
@@ -222,10 +222,10 @@ function Import.build(db,path)
             else skipped=skipped+1 end
         else skipped=skipped+1 end
     end
-    local ways=prepare('SELECT id,kind,layer FROM ways WHERE kind IS NOT NULL AND id NOT IN (SELECT way FROM consumed)')
+    local ways=prepare('SELECT id,kind,layer,class FROM ways WHERE kind IS NOT NULL AND id NOT IN (SELECT way FROM consumed)')
     for w in ways:rows() do
         local ps=readWay(w[1])
-        if ps then local fid=add(tonumber(w[2]),w[3],{ps});copy_names:reset():bind(fid,'w'..w[1]):step()
+        if ps then local fid=add(tonumber(w[2]),w[3],{ps},nil,w[4]);copy_names:reset():bind(fid,'w'..w[1]):step()
         else skipped=skipped+1 end
     end
     for _,stmt in ipairs(stmts) do stmt:close() end

@@ -61,13 +61,19 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     eq(document:getProps().title,'small.osm');eq(document:getCoverPageImage(),nil);document:close();document:close()
     assert(not Source.ready(path)) -- browsing files must not start importing
     Source.prepare(path);assert(Source.ready(path))
+    local filename=dir..'/cache/offlinemap/'..require('ffi/sha2').md5(path)..'.osm.sqlite3'
+    local old=require('lua-ljsqlite3/init').open(filename)
+    old:exec("UPDATE metadata SET value='1:' || substr(value,3) WHERE key='signature'");old:close()
+    assert(not Source.ready(path)) -- old caches lack road/place classes and must be rebuilt
+    Source.prepare(path)
     local map=Source.open(path)
     near(map.start.x/2^map.start.z,0.5);near(map.start.y/2^map.start.z,0.5)
     eq(tonumber(map.db:rowexec('SELECT count(*) FROM features')),3);eq(map.skipped,2)
+    eq(map.db:rowexec("SELECT class FROM features WHERE layer='transportation'"),'path')
     assert(not pcall(map.db.exec,map.db,'DELETE FROM features'))
     eq(map:getTile(1,0,-1),nil);eq(map:getTile(1,-1,0).x,1)
     local svg=map:toSVG(map:getTile(0,0,0),256,'zh')
-    assert(svg:find('fill-rule="evenodd"',1,true));eq(select(2,svg:gsub('Z','')),3) -- two rings + point
+    assert(svg:find('fill-rule="evenodd"',1,true));eq(select(2,svg:gsub('Z','')),2) -- water rings; POI dots wait until z14
     -- A spanning feature must be found via its ancestor cell in all four quadrants.
     for x=127,128 do for y=127,128 do assert(map:toSVG(map:getTile(8,x,y),256,'zh')) end end
     -- The descriptor path must reach the shared renderer, including budget errors.

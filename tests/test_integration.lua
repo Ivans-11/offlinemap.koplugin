@@ -21,6 +21,38 @@ test("locale catalogs support extension and fall back to English", function()
     package.preload["offlinemap/locales/es"], package.preload["offlinemap/locales/es_MX"] = nil, nil
     G_reader_settings = previous_settings
 end)
+test("search dialog displays favorites and restores their saved view", function()
+    local shown, enabled, previous_settings = nil, true, G_reader_settings
+    G_reader_settings = {readSetting=function(_, key)
+        if key == "language" then return "zh_CN" end
+        if key == "offlinemap_search_favorites" then return enabled end
+    end}
+    local widget = {new=function(_, config) return config end}
+    local restore = T.stubModules{
+        ["ui/uimanager"]={show=function(_, item) shown=item end, close=function() end},
+        ["ui/widget/inputdialog"]={new=function(_, config)
+            config.getInputText=function() return "自强" end
+            config.onShowKeyboard=function() end
+            return config
+        end},
+        ["ui/widget/menu"]=widget, ["ui/widget/infomessage"]=widget,
+        ["ui/trapper"]={wrap=function(_, fn) fn() end,
+            dismissableRunInSubprocess=function(_, fn) return true, fn() end},
+        util={stringLower=string.lower}, device={screen={getWidth=function() return 600 end}},
+    }
+    local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
+    local viewer = {model=model, favorites={{name="自强收藏",z=3,x=2.125,y=2.5}}, refresh=function() end}
+    local function submit()
+        require("offlinemap/search").show(viewer)
+        shown.buttons[1][2].callback()
+    end
+    submit()
+    eq(#shown.item_table,1); eq(shown.item_table[1].text,"收藏：自强收藏")
+    shown.item_table[1].callback()
+    eq(model.z,3); eq(model.x,2.125); eq(model.y,2.5)
+    enabled=false; submit(); eq(shown.text,"未找到匹配的地点。\n")
+    model:close(); restore(); G_reader_settings=previous_settings
+end)
 test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }
     local registrations, viewer, records = 0, nil, {}
@@ -76,7 +108,7 @@ test("settings menu registration and independent per-map metadata", function()
         saveSetting=function(_, key, value) global_settings[key]=value end,
     }
     plugin:addToMainMenu(menu_items)
-    for i, key in ipairs({"features", "vertices", "osm_objects", "osm_refs"}) do
+    for i, key in ipairs({"features", "vertices", "osm_objects", "osm_refs", "label_size"}) do
         local item = menu_items.offlinemap.sub_item_table[i]
         item.callback()
         local spin = viewer
@@ -91,7 +123,7 @@ test("settings menu registration and independent per-map metadata", function()
             eq(Settings.get(key), spin.default_value)
         end
     end
-    local toggle = menu_items.offlinemap.sub_item_table[5]
+    local toggle = menu_items.offlinemap.sub_item_table[6]
     assert(toggle.checked_func())
     toggle.callback(); assert(not toggle.checked_func())
     toggle.callback(); assert(toggle.checked_func())

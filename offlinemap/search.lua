@@ -94,7 +94,8 @@ function Search.show(viewer)
                     end
                     local menu
                     local items = {}
-                    for _, place in ipairs(result.items) do
+                    for i = 1, #result.items do
+                        local place = result.items[i]
                         items[#items + 1] = {
                             text = place.favorite and _.format("Favorite: %s", place.text) or place.text,
                             mandatory = string.format("%.4f, %.4f", place.lat, place.lon),

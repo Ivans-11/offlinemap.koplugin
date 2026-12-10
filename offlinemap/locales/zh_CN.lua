@@ -99,6 +99,8 @@ return {
     ["Unsupported tile format: %s."] = "不支持的瓦片格式：%s。",
     ["Cannot open map:\n%s"] = "无法打开地图：\n%s",
     ["Cannot save map settings. Check that the metadata location is writable."] = "无法保存地图设置，请检查元数据保存位置是否可写。",
+    ["Map label font size"] = "地图标注字号",
+    ["Applies to vector map labels."] = "用于矢量地图的文字标注。",
     ["Favorites"] = "收藏",
     ["Include favorites in search"] = "搜索包含收藏位置",
     ["Favorite: %s"] = "收藏：%s",

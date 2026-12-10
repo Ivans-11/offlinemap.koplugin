@@ -73,19 +73,22 @@ function Model:tile(z, x, y)
     local cached = self.cache:get(key)
     if cached then
         if cached.error then self.last_error = cached.error end
-        return cached.image
+        return cached.image, cached.labels
     end
     local ok, data = pcall(self.provider.getTile, self.provider, z, x, y)
-    local tile, err, bytes
+    local tile, err, bytes, labels
     if not ok then err = tostring(data)
     elseif data then
         local rendered
-        rendered, tile, err, bytes = pcall(self.renderer.render, self.renderer, data, self.tile_size, z)
+        rendered, tile, err, bytes, labels = pcall(self.renderer.render, self.renderer, data, self.tile_size, z)
         if not rendered then err, tile = tostring(tile), nil end
     end
     if err then self.last_error = err end
-    self.cache:set(key, { image = tile, error = err, onFree = freeTile }, tile and bytes or 0)
-    return tile
+    -- Include retained label metadata in the bounded tile cache budget.
+    local label_bytes = 0
+    for _, label in ipairs(labels or {}) do label_bytes = label_bytes + 256 + #label.text end
+    self.cache:set(key, { image = tile, labels = labels, error = err, onFree = freeTile }, tile and (bytes + label_bytes) or 0)
+    return tile, labels
 end
 function Model:paintTo(bb, x, y, width, height)
     local BB = require("ffi/blitbuffer")
@@ -94,16 +97,23 @@ function Model:paintTo(bb, x, y, width, height)
     local left = math.floor(self.x * size - width / 2)
     local top = math.floor(self.y * size - height / 2)
     bb:paintRect(x, y, width, height, BB.COLOR_WHITE)
-    local drawn, missing = 0, 0
+    local drawn, missing, labels = 0, 0, {}
     for ty = math.floor(top / size), math.floor((top + height - 1) / size) do
         for tx = math.floor(left / size), math.floor((left + width - 1) / size) do
             local px, py = tx * size - left, ty * size - top
             local sx, sy = math.max(0, -px), math.max(0, -py)
             local dx, dy = math.max(0, px), math.max(0, py)
             local w, h = math.min(size - sx, width - dx), math.min(size - sy, height - dy)
-            local tile = self:tile(self.z, tx, ty)
+            local tile, names = self:tile(self.z, tx, ty)
             if tile then
                 drawn = drawn + 1
+                for _, label in ipairs(names or {}) do
+                    local lx, ly = px + label.x, py + label.y
+                    if lx >= 0 and lx < width and ly >= 0 and ly < height then
+                        labels[#labels + 1] = {x=lx,y=ly,text=label.text,priority=label.priority,
+                            rank=label.rank,font_delta=label.font_delta,centered=label.centered}
+                    end
+                end
                 bb:blitFrom(tile, x + dx, y + dy, sx, sy, w, h)
             else
                 missing = missing + 1
@@ -113,6 +123,8 @@ function Model:paintTo(bb, x, y, width, height)
             end
         end
     end
+    local ok, err = pcall(require("offlinemap/labels").paint, bb, labels, x, y, width, height)
+    if not ok then self.last_error = tostring(err) end
     return drawn, missing
 end
 function Model:close()

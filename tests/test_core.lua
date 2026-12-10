@@ -85,6 +85,40 @@ test("tile cache avoids repeated reads and frees images on eviction and close", 
     model:close(); model:close(); eq(freed, 33)
 end)
 
+test("viewport labels cross tile seams, avoid overlap and reuse cached anchors", function()
+    local painted, reads, freed = {}, 0, 0
+    local restore = T.stubModules{
+        ["ui/font"]={getFace=function() return {} end},
+        ["ui/widget/textwidget"]={new=function(_, config)
+            return {
+                getSize=function() return {w=60,h=14} end,
+                paintTo=function(_, _, x, y) painted[#painted+1]={text=config.text,x=x,y=y} end,
+                free=function() freed=freed+1 end,
+            }
+        end},
+    }
+    local model = Model.new({start={z=2,x=1,y=0.5},zooms={2},close=function() end,
+        getTile=function(_, _, x) reads=reads+1; return x end},
+        {render=function(_, x)
+            return {free=function() end},nil,65536,{
+                {text="Town",x=x==0 and 250 or 5,y=80,priority=2,rank=1,font_delta=1},
+                {text="Road",x=x==0 and 250 or 5,y=92,priority=10,rank=1,font_delta=-1,centered=true},
+            }
+        end})
+    local bb={paintRect=function() end,blitFrom=function() end}
+    model:paintTo(bb,10,20,512,256)
+    eq(reads,2); eq(#painted,1); eq(painted[1].text,"Town")
+    assert(painted[1].x < 266 and painted[1].x+60 > 266) -- text spans the tile boundary
+    local first_x, shaped = painted[1].x, freed
+    painted={}
+    model:paintTo(bb,10,20,512,256)
+    eq(reads,2); eq(#painted,1); eq(painted[1].x,first_x); eq(freed,shaped*2)
+    local fail = T.stubModules{["ui/font"]={getFace=function() error("font unavailable") end}}
+    model:paintTo(bb,10,20,512,256)
+    assert(model.last_error:find("font unavailable",1,true)); fail()
+    model:close(); restore()
+end)
+
 local readFixture = T.readFixture
 local Renderer = require("offlinemap/renderer")
 local function tileData(name)
@@ -130,13 +164,24 @@ test("raster dimensions are validated and conversion failures release images", f
 end)
 test("MVT raw/gzip geometry and bounded decoding", function()
     local Vector = require("offlinemap/vector")
+    local Style = require("offlinemap/mapstyle")
+    assert(Style.path("transportation",2,"primary",10))
+    eq(Style.path("transportation",2,"footway",10),nil)
+    assert(Style.path("transportation",2,"footway",16):find("stroke-dasharray",1,true))
+    assert(Style.path("transportation",2,"primary",16) ~= Style.path("transportation",2,"residential",16))
+    eq(Style.path("building",3,nil,10),nil)
+    eq(Style.label("place",1,"village",8),nil)
+    assert(Style.label("place",1,"city",8))
     local data = readFixture("tile.pbf")
     local svg = Vector.toSVG(data, 256)
     eq(Vector.toSVG(readFixture("tile.gz"), 256), svg)
     assert(svg:find('fill-rule="evenodd"', 1, true))
     assert(svg:find("M80.00 80.00 L80.00 176.00", 1, true)) -- polygon hole
     assert(svg:find("M-20.00 128.00 L276.00 128.00", 1, true)) -- tile buffer is clipped by SVG viewport
-    assert(svg:find("a2 2", 1, true)) -- points
+    assert(Vector.toSVG(data,256,"en",16):find("a2 2", 1, true)) -- points at detail zoom
+    local _, road_labels = Vector.toSVG(data,256,"en",14)
+    eq(#road_labels,1); eq(road_labels[1].text,"Main Road")
+    eq(road_labels[1].x,128); assert(road_labels[1].centered)
     assert(Vector.toSVG("", 256):find("<svg", 1, true)) -- valid empty tile
     for _, broken in ipairs({data:sub(1, -2), readFixture("tile.gz"):sub(1, -2),
         readFixture("tile.gz"):sub(1, -5) .. "\0\0\0\0"}) do

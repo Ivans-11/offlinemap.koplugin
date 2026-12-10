@@ -2,6 +2,7 @@
 -- No external styles, fonts or native map engine are required.
 local _ = require("offlinemap/i18n")
 local Settings = require("offlinemap/settings")
+local Style = require("offlinemap/mapstyle")
 local Vector = {}
 local MAX_BYTES = 4 * 1024 * 1024
 
@@ -50,7 +51,7 @@ end
 local function geometry(data, kind, extent, size, budget, points_only)
     local r, parts = reader(data), {}
     local x, y, vertices, open, start = 0, 0, 0, false, 1
-    local anchor
+    local anchor, previous_x, previous_y
     local scale = size / extent
     local function finish()
         check(not open or (kind == 2 and vertices >= 2), "Incomplete line or polygon geometry.")
@@ -75,6 +76,7 @@ local function geometry(data, kind, extent, size, budget, points_only)
                 finish()
                 check(kind == 1 or count == 1, "Invalid geometry start command.")
                 vertices, open = 0, kind ~= 1
+                previous_x, previous_y = nil, nil
                 start = #parts + 1
             else
                 check(kind ~= 1 and open, "Line command without a valid starting point.")
@@ -94,6 +96,10 @@ local function geometry(data, kind, extent, size, budget, points_only)
                         parts[#parts + 1] = string.format("M%.2f %.2fa2 2 0 1 0 4 0a2 2 0 1 0-4 0Z", px - 2, py)
                     end
                 else
+                    if kind == 2 and previous_x then
+                        anchor = Style.lineAnchor(anchor, previous_x, previous_y, px, py, size)
+                    end
+                    previous_x, previous_y = px, py
                     parts[#parts + 1] = string.format("%s%.2f %.2f", op == 1 and "M" or "L", px, py)
                 end
             end
@@ -115,12 +121,12 @@ local function propertyValue(data)
     return false
 end
 
-local function labelProperties(tags, keys, values, language)
+local function featureProperties(tags, keys, values, language)
     local r, props = reader(tags), {}
     while r.pos <= #tags do
         local key, index = keys[varint(r) + 1], varint(r) + 1
         check(key and values[index] ~= nil, "Invalid feature attribute reference.")
-        if key == "name" or key == "name:en" or key == "name:" .. language or key == "rank" then
+        if key == "name" or key == "name:en" or key == "name:" .. language or key == "rank" or key == "class" or key == "subclass" or key == "highway" then
             props[key] = values[index]
         end
     end
@@ -129,19 +135,8 @@ local function labelProperties(tags, keys, values, language)
         return type(v) == "string" and v ~= "" and v or nil
     end
     return name("name:" .. language) or name("name") or name("name:en"),
-        type(props.rank) == "number" and props.rank or 100
-end
-
-function Vector.style(name, kind)
-    if kind == 1 then return 'fill="#666"' end
-    if kind == 2 then
-        if name:find("water") then return 'fill="none" stroke="#999" stroke-width="1.5"' end
-        if name:find("bound") then return 'fill="none" stroke="#999" stroke-width="0.7" stroke-dasharray="3 2"' end
-        return 'fill="none" stroke="#555" stroke-width="1.2"'
-    end
-    if name:find("water") then return 'fill="#bbb"' end
-    if name:find("building") then return 'fill="#aaa" stroke="#888" stroke-width="0.4"' end
-    return 'fill="#e5e5e5"'
+        type(props.rank) == "number" and props.rank or 100,
+        name("highway") or name("class") or name("subclass")
 end
 
 local function eachFeature(data, max_features, visit, names_only)
@@ -207,30 +202,26 @@ function Vector.toSVG(data, size, language, zoom)
     eachFeature(data, Settings.get("features"), function(name, extent, kind, commands, tags, keys, values)
         if kind == 0 then return end
         local path, anchor = geometry(commands, kind, extent, size, budget)
-        if path ~= "" then
+        local text, rank, class = featureProperties(tags, keys, values, language)
+        local style = Style.path(name, kind, class, zoom)
+        if path ~= "" and style then
             local group = groups[4 - kind] -- areas, then lines, then points
-            group[#group + 1] = '<path ' .. Vector.style(name, kind) .. ' d="' .. path .. '"/>'
+            group[#group + 1] = '<path ' .. style .. ' d="' .. path .. '"/>'
         end
-        local place = name == "place"
-        local minzoom = place and 0 or (name == "poi" and 14 or 10)
-        if anchor and (zoom or 0) >= minzoom then
-            local text, rank = labelProperties(tags, keys, values, language)
-            if text then
-                anchor.text, anchor.rank, anchor.place = text, rank, place
-                anchor.order = #labels + 1
-                labels[#labels + 1] = anchor
-            end
+        local priority, font_delta = Style.label(name, kind, class, zoom)
+        if anchor and text and priority and (style or kind == 1) then
+            anchor.text, anchor.rank = text, rank
+            anchor.place = Style.category(name, class) == "place"
+            anchor.priority, anchor.font_delta = priority, font_delta
+            anchor.centered = kind == 2
+            labels[#labels + 1] = anchor
         end
     end)
     local svg = string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">', size, size, size, size)
         .. '<rect width="100%" height="100%" fill="white"/><g fill-rule="evenodd" stroke-linejoin="round" stroke-linecap="round">'
         .. table.concat(groups[1]) .. table.concat(groups[2]) .. table.concat(groups[3]) .. '</g></svg>'
     check(#svg <= MAX_BYTES, "Rendered tile exceeds the 4 MiB SVG limit.")
-    table.sort(labels, function(a, b)
-        if a.place ~= b.place then return a.place end
-        if a.rank ~= b.rank then return a.rank < b.rank end
-        return a.order < b.order
-    end)
+    Style.sortLabels(labels)
     -- Bound text shaping work even for very dense point layers.
     for i = #labels, 65, -1 do labels[i] = nil end
     return svg, labels

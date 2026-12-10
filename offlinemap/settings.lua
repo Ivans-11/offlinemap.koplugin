@@ -2,6 +2,7 @@ local _ = require("offlinemap/i18n")
 local Settings = {}
 local import_info = "Applies to future OSM imports only; existing caches are reused. Higher limits may increase import time and disk usage."
 local limits = {
+    label_size = {title="Map label font size", default=13, min=10, max=22, step=1, info="Applies to vector map labels."},
     features = {title="Features per tile", default=8000, min=1000, max=32000, step=1000},
     vertices = {title="Vertices per tile", default=40000, min=10000, max=160000, step=10000},
     osm_objects = {title="OSM objects per file", default=250000, min=50000, max=500000, step=50000, info=import_info},
@@ -20,7 +21,7 @@ end
 
 function Settings.menu()
     local items = {}
-    for i, name in ipairs({"features", "vertices", "osm_objects", "osm_refs"}) do
+    for i, name in ipairs({"features", "vertices", "osm_objects", "osm_refs", "label_size"}) do
         local spec = limits[name]
         items[i] = {
             text_func = function() return string.format("%s: %d", _(spec.title), Settings.get(name)) end,

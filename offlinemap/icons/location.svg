@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="110" viewBox="0 0 88 110">
+  <!-- Location pin from assets/logo.svg; its tip is at (44, 102). -->
+  <path fill="black" fill-rule="evenodd" stroke="white" stroke-width="4" stroke-linejoin="round"
+    d="M44 5C22.461 5 5 22.461 5 44C5 64 27 86 44 102C61 86 83 64 83 44C83 22.461 65.539 5 44 5ZM44 23A21 21 0 1 1 44 65A21 21 0 1 1 44 23Z"/>
+</svg>

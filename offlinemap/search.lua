@@ -91,7 +91,7 @@ local function run(viewer, query)
             end
             list[#list+1] = {
                 text=place.favorite and _.format("Favorite: %s",place.text) or place.text,
-                mandatory=detail,
+                mandatory=detail, place=place,
                 callback=function()
                     if viewer.closed or closed then return end
                     close()
@@ -99,7 +99,7 @@ local function run(viewer, query)
                     if place.favorite then viewer.model:setView(place.z,place.x,place.y)
                     else viewer.model:setView(place.z,Geo.project(place.lon,place.lat,place.z)) end
                     viewer.pan=nil
-                    viewer:refresh(true)
+                    viewer:highlightResult()
                 end,
             }
         end
@@ -124,6 +124,26 @@ local function run(viewer, query)
             menu = Menu:new{
                 modal=true, title=_.format("Search: %s",query), subtitle=note,
                 item_table=items(), width=require("device").screen:getWidth(),
+                onMenuHold=function(self, item)
+                    local place = item.place
+                    if viewer.closed or closed or not place or place.favorite then return true end
+                    UIManager:show(require("ui/widget/confirmbox"):new{
+                        text=_.format("Save “%s” to favorites?",place.text),
+                        ok_text=_("Add to favorites"),
+                        ok_callback=function()
+                            if viewer.closed or closed or place.favorite then return end
+                            local x,y = Geo.project(place.lon,place.lat,place.z)
+                            x,y = Geo.normalize(x,y,place.z)
+                            require("offlinemap/favorites").save(viewer,{
+                                name=place.text, z=place.z, x=x, y=y,
+                            })
+                            place.favorite,place.x,place.y = true,x,y
+                            menu.item_table=items()
+                            menu:updateItems()
+                        end,
+                    })
+                    return true
+                end,
                 onCloseWidget=function(self) close(); Menu.onCloseWidget(self) end,
             }
             UIManager:show(menu)

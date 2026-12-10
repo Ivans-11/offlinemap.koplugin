@@ -16,6 +16,7 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local InfoMessage = require("ui/widget/infomessage")
 local Geo = require("offlinemap/geo")
 local logger = require("logger")
+local location_icon = debug.getinfo(1, "S").source:sub(2):match("^(.*)/") .. "/icons/location.svg"
 
 local Canvas = Widget:extend{}
 function Canvas:paintTo(bb, x, y)
@@ -51,6 +52,7 @@ function Canvas:paintTo(bb, x, y)
     bb:paintRect(left, bottom - stroke, bar_width + stroke, stroke, BB.COLOR_BLACK)
     bb:paintRect(left, bottom - tick, stroke, tick, BB.COLOR_BLACK)
     bb:paintRect(left + bar_width, bottom - tick, stroke, tick, BB.COLOR_BLACK)
+    self.viewer:paintHighlight(bb, x + width / 2, y + height / 2)
 end
 
 local Viewer = InputContainer:extend{
@@ -81,7 +83,7 @@ function Viewer:init()
     -- Direction keys initially move the map; Press enables native toolbar navigation.
     self.buttons:handleEvent(Event:new("Unfocus"))
     self.canvas = Canvas:new{
-        model = self.model,
+        model = self.model, viewer = self,
         dimen = Geom:new{ x = 0, y = 0, w = width, h = height - self.buttons:getSize().h },
     }
     local zoom_buttons = ButtonTable:new{
@@ -138,8 +140,35 @@ function Viewer:init()
     end
 end
 function Viewer:refresh(full)
+    self:clearHighlight()
     self.refresh_count = self.refresh_count + 1
     UIManager:setDirty(self, (full or self.refresh_count % 6 == 0) and "full" or "partial")
+end
+function Viewer:highlightResult()
+    self:refresh(true)
+    self.highlight = true
+end
+function Viewer:clearHighlight()
+    if self.highlight_timeout then UIManager:unschedule(self.highlight_timeout) end
+    self.highlight, self.highlight_timeout = nil, nil
+end
+function Viewer:paintHighlight(bb, x, y)
+    if not self.highlight then return end
+    local width, height = Device.screen:scaleBySize(32), Device.screen:scaleBySize(40)
+    local icon = require("ui/widget/iconwidget"):new{
+        file = location_icon, width = width, height = height, alpha = true,
+    }
+    -- Anchor the tip, rather than the icon's center, to the destination.
+    icon:paintTo(bb, math.floor(x - width / 2), math.floor(y - height * 102 / 110))
+    icon:free()
+    if not self.highlight_timeout then
+        -- Start after map rendering so slow tiles do not consume the visible time.
+        self.highlight_timeout = function()
+            self:clearHighlight()
+            UIManager:setDirty(self, "partial", self.canvas.dimen)
+        end
+        UIManager:scheduleIn(3, self.highlight_timeout)
+    end
 end
 function Viewer:paintTo(bb, x, y)
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, BB.COLOR_WHITE)
@@ -290,6 +319,7 @@ end
 function Viewer:onCloseWidget()
     if self.closed then return end
     self.closed = true
+    self:clearHighlight()
     if self.search_cancel then self.search_cancel() end
     -- UIManager emits FlushSettings before CloseWidget, and on suspend/exit.
     self.model:close()

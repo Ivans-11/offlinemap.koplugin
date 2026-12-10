@@ -42,7 +42,9 @@ test("search dialog displays favorites and restores their saved view", function(
         util={stringLower=string.lower}, device={screen={getWidth=function() return 600 end}},
     }
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
-    local viewer = {model=model, favorites={{name="自强收藏",z=3,x=2.125,y=2.5}}, refresh=function() end}
+    local highlighted = false
+    local viewer = {model=model, favorites={{name="自强收藏",z=3,x=2.125,y=2.5}},
+        highlightResult=function() highlighted=true end}
     local function submit()
         require("offlinemap/search").show(viewer)
         shown.buttons[1][2].callback()
@@ -51,6 +53,7 @@ test("search dialog displays favorites and restores their saved view", function(
     eq(#shown.item_table,1); eq(shown.item_table[1].text,"收藏：自强收藏")
     assert(shown.item_table[1].mandatory:match(" km$"))
     shown.item_table[1].callback()
+    assert(highlighted)
     eq(model.z,3); eq(model.x,2.125); eq(model.y,2.5)
     submit(); eq(shown.item_table[1].mandatory,"0 m")
     details="coordinates"; submit()
@@ -130,6 +133,7 @@ test("background search preserves favorites on failure and cancels on selection 
     local restore=T.stubModules{
         ["ui/uimanager"]=UI, ["ui/widget/menu"]=menu,
         ["ui/widget/infomessage"]=widget,["ui/widget/trapwidget"]=widget,
+        ["ui/widget/confirmbox"]=widget,
         ["ui/widget/inputdialog"]={new=function(_, config)
             config.getInputText=function() return "Home" end
             config.onShowKeyboard=function() end; return config
@@ -149,7 +153,10 @@ test("background search preserves favorites on failure and cancels on selection 
     G_reader_settings={readSetting=function(_, key) if key=="language" then return "en" end end}
     local model=Model.new(MBTiles.open(dir.."/tms.mbtiles"),{})
     model.provider.kind="vector"
-    local viewer={model=model,favorites={{name="Home",z=3,x=2,y=2}},refresh=function() end}
+    local highlights, saves=0,0
+    local viewer={model=model,favorites={{name="Home",z=3,x=2,y=2}},
+        highlightResult=function() highlights=highlights+1 end,
+        onFlushSettings=function(self) assert(self.favorites_dirty); saves=saves+1; return true end}
     local function submit()
         require("offlinemap/search").show(viewer); shown.buttons[1][2].callback(); return shown
     end
@@ -167,6 +174,20 @@ test("background search preserves favorites on failure and cancels on selection 
     eq(coroutine.status(worker),"dead"); eq(viewer.search_cancel,nil)
     viewer.favorites={}; submit(); resume(true,task())
     eq(shown.item_table[1].text,"Home park"); eq(delayed,nil) -- fast search never shows a trap
+    local results=shown
+    local state, history=model:state(),#model.history
+    results:onMenuHold(results.item_table[1])
+    eq(shown.ok_text,"Add to favorites"); eq(#viewer.favorites,0)
+    UI:close(shown); eq(#viewer.favorites,0) -- dismissing never saves
+    results:onMenuHold(results.item_table[1]); shown.ok_callback()
+    eq(saves,1); eq(#viewer.favorites,1)
+    local saved=viewer.favorites[1]
+    eq(saved.name,"Home park"); eq(saved.z,3); eq(saved.x,4); eq(saved.y,4)
+    eq(model.x,state.x); eq(model.y,state.y); eq(model.z,state.z); eq(#model.history,history)
+    eq(results.item_table[1].text,"Favorite: Home park")
+    results:onMenuHold(results.item_table[1]); eq(saves,1)
+    results.item_table[1].callback(); eq(highlights,2)
+    viewer.favorites={}
     submit(); viewer.closed=true; viewer.search_cancel()
     eq(coroutine.status(worker),"dead"); eq(delayed,nil); viewer.closed=nil
     submit(); delayed()
@@ -320,6 +341,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
         input={group={Back={"Back"}, PgBack={"LPgBack", "RPgBack"}, PgFwd={"LPgFwd", "RPgFwd"}}},
     }
     local closed, focused, shown = false, false, nil
+    local highlight_timer, schedules, dirty, pins = nil, 0, 0, 0
     local buttons = widget:extend{
         layout={}, selected={x=3,y=1}, FORCED_FOCUS=4,
         getSize=function() return {h=50} end,
@@ -328,8 +350,15 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     }
     local stubs = {
         ["device"]=device, ["ui/event"]={new=function(_, name) return {name=name} end},
-        ["ui/uimanager"]={setDirty=function() end, close=function() closed=true end, show=function(_, item) shown=item end},
+        ["ui/uimanager"]={setDirty=function() dirty=dirty+1 end,
+            close=function() closed=true end, show=function(_, item) shown=item end,
+            scheduleIn=function(_, seconds, fn) eq(seconds,3); highlight_timer=fn; schedules=schedules+1 end,
+            unschedule=function(_, fn) if highlight_timer==fn then highlight_timer=nil end end},
         ["ui/widget/buttondialog"]=widget,
+        ["ui/widget/iconwidget"]=widget:extend{paintTo=function(self, _, x,y)
+            assert(self.file:match("/icons/location.svg$")); assert(self.alpha)
+            eq(x,284); eq(y,337); pins=pins+1
+        end},
         ["ui/widget/buttontable"]=buttons, ["ffi/blitbuffer"]={}, ["ui/font"]={}, ["logger"]={},
         ["ui/widget/container/framecontainer"]=widget:extend{getSize=function() return {w=50,h=100} end},
         ["apps/filemanager/filemanager"]={instance={reinit=function() browser_layouts=browser_layouts+1 end}},
@@ -342,6 +371,17 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
     local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
     viewer:init()
+    local bb={}
+    viewer:highlightResult(); eq(highlight_timer,nil)
+    viewer:paintHighlight(bb,300,375); eq(pins,1); eq(schedules,1)
+    viewer:paintHighlight(bb,300,375); eq(schedules,1)
+    local before=dirty
+    highlight_timer(); eq(viewer.highlight,nil); eq(highlight_timer,nil); eq(dirty,before+1)
+    viewer:highlightResult(); viewer:paintHighlight(bb,300,375)
+    viewer:highlightResult(); eq(highlight_timer,nil) -- a new result replaces the old timeout
+    viewer:paintHighlight(bb,300,375)
+    viewer:onMapMove({1,0}); eq(viewer.highlight,nil); eq(highlight_timer,nil)
+    model:reset()
     local function search_enabled(v)
         (v or viewer).buttons.buttons[1][3].callback()
         return shown.buttons[1][1].enabled
@@ -418,6 +458,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     eq(browser_layouts, 1)
     key("MapBack"); assert(not focused and not viewer.buttons.key_events_enabled and not closed)
     key("MapBack"); assert(closed)
-    model:close()
+    viewer:highlightResult(); viewer:paintHighlight(bb,300,375)
+    viewer:onCloseWidget(); eq(highlight_timer,nil); eq(viewer.highlight,nil)
     restore()
 end)

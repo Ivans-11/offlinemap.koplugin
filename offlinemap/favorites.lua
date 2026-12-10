@@ -17,6 +17,20 @@ function Favorites.restore(saved, zooms)
     return items
 end
 
+function Favorites.save(viewer, item, index)
+    if viewer.closed then return end
+    viewer.favorites = viewer.favorites or {}
+    if item then
+        viewer.favorites[index or #viewer.favorites + 1] = {
+            name=item.name, z=item.z, x=item.x, y=item.y,
+        }
+    else
+        table.remove(viewer.favorites, index)
+    end
+    viewer.favorites_dirty = true
+    return viewer:onFlushSettings()
+end
+
 function Favorites.show(viewer)
     local UIManager = require("ui/uimanager")
     local Menu = require("ui/widget/menu")
@@ -29,14 +43,9 @@ function Favorites.show(viewer)
         local dialog
         local function save(name)
             if viewer.closed then return end
-            if not name then
-                table.remove(viewer.favorites, index)
-            else
-                viewer.favorites[index or #viewer.favorites + 1] = {name=name, z=item.z, x=item.x, y=item.y}
-            end
-            viewer.favorites_dirty = true
             UIManager:close(dialog)
-            if viewer:onFlushSettings() then Favorites.show(viewer) end
+            local saved = name and {name=name, z=item.z, x=item.x, y=item.y} or nil
+            if Favorites.save(viewer, saved, index) then Favorites.show(viewer) end
         end
         local buttons = {
             { text = _("Cancel"), id = "close", callback = function()

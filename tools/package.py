@@ -38,6 +38,7 @@ if __name__ == "__main__":
     dist.mkdir(exist_ok=True)
     output = dist / f"offlinemap.koplugin-v{version}.zip"
     sources = [root / "main.lua", root / "_meta.lua", *sorted((root / "offlinemap").rglob("*.lua"))]
+    sources += sorted((root / "offlinemap" / "icons").glob("*.svg"))
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sources:
             entry = zipfile.ZipInfo("offlinemap.koplugin/" + path.relative_to(root).as_posix(), (2026, 1, 1, 0, 0, 0))

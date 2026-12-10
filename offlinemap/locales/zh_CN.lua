@@ -102,6 +102,8 @@ return {
     ["Map label font size"] = "地图标注字号",
     ["Applies to vector map labels."] = "用于矢量地图的文字标注。",
     ["Favorites"] = "收藏",
+    ["Add to favorites"] = "收藏",
+    ["Save “%s” to favorites?"] = "收藏“%s”？",
     ["Include favorites in search"] = "搜索包含收藏位置",
     ["Favorite: %s"] = "收藏：%s",
     ["Save current position"] = "收藏当前位置",

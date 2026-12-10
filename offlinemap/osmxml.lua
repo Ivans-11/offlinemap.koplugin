@@ -97,4 +97,21 @@ function XML.read(file,start,finish)
     end
     check(root and closed and #stack==0)
 end
+-- Both OSM readers emit the same bounded object events to the importer.
+function XML.objects(file,sink)
+    local current
+    XML.read(file,function(tag,a,depth)
+        if depth==2 then
+            if tag=='bounds' then sink.bounds(a)
+            elseif tag=='node' or tag=='way' or tag=='relation' then
+                current=tag;sink.begin(tag,a)
+            end
+        elseif depth==3 and current then
+            if tag=='tag' then sink.tag(a)
+            elseif tag=='nd' or tag=='member' then sink.reference(a) end
+        end
+    end,function(tag,depth)
+        if depth==2 and tag==current then sink.finish();current=nil end
+    end)
+end
 return XML

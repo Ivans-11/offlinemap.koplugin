@@ -1,4 +1,4 @@
--- Local OSM XML provider. Import cache is built explicitly, never by cover lookup.
+-- Local OSM XML/PBF provider. Import cache is built explicitly, never by cover lookup.
 local _ = require("offlinemap/i18n")
 local Geo = require("offlinemap/geo")
 local SQ3 = require("lua-ljsqlite3/init")
@@ -44,7 +44,8 @@ function OSM.prepare(path)
 end
 function OSM.open(path)
     assert(OSM.ready(path),_("Open this OSM file once to prepare its map cache."))
-    local self=setmetatable({path=path,format='osm',kind='vector',zooms={}},OSM)
+    local format=path:lower():match('%.pbf$') and 'osm.pbf' or 'osm'
+    local self=setmetatable({path=path,format=format,kind='vector',zooms={}},OSM)
     local ok,err=pcall(function()
         self.db=SQ3.open(location(path),'ro')
         self.db:exec('PRAGMA cache_size=-2048')

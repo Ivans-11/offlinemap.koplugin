@@ -210,6 +210,61 @@ def create_gpkg_places(out):
         db.execute("DELETE FROM gpkg_tile_matrix WHERE table_name='second' AND zoom_level=8")
 
 
+def create_osmpbf(out):
+    import zlib
+    def zz(n):
+        return n * 2 if n >= 0 else -n * 2 - 1
+    def packed(n, vals):
+        return field(n, b"".join(varint(v) for v in vals))
+    def blob(kind, payload, compressed=False):
+        content = field(2, len(payload)) + field(3, zlib.compress(payload)) if compressed else field(1, payload)
+        header = field(1, kind.encode()) + field(3, len(content))
+        return struct.pack('>I', len(header)) + header + content
+    header = field(4, b'OsmSchema-V0.6') + field(4, b'DenseNodes')
+    header += field(1, b''.join(field(n, zz(v)) for n, v in [(1,-1000000000),(2,1000000000),(3,1000000000),(4,-1000000000)]))
+    strings = ['', 'name', 'name:zh', 'Lake', '测试湖泊', 'type', 'multipolygon', 'outer', 'natural', 'water', 'Tower', 'Corner']
+    table = field(1, b''.join(field(1, v.encode()) for v in strings))
+    # Exact IDs beyond Lua number precision; negative coordinate/ID deltas and offsets.
+    ids = [2**53+1, 2**53+2, 2**53+4, 2**53+3]
+    coords = [(-1000000,-1000000),(-1000000,1000000),(1000000,1000000),(1000000,-1000000)]
+    def deltas(vals):
+        return [zz(v-(vals[i-1] if i else 0)) for i,v in enumerate(vals)]
+    dense = packed(1, deltas(ids)) + packed(8,deltas([p[0] for p in coords])) + packed(9,deltas([p[1] for p in coords]))
+    tagless = dense + field(10,b'')  # legal empty keys_vals
+    dense += packed(10,[1,11,0,0,0,0])
+    node = field(1,zz(7)) + field(8,zz(1000)) + field(9,zz(-1000)) + field(2,1) + packed(3,[10])
+    way = field(1,10) + packed(8,deltas(ids+[ids[0]]))
+    relation = field(1,20) + packed(2,[1,2,5,8]) + packed(3,[3,4,6,9])
+    relation += field(8,7) + packed(9,[zz(10)]) + field(10,1)
+    group = field(2,dense) + field(1,node) + field(3,way) + field(4,relation)
+    block = field(2,group) + table + field(17,1000) + field(19,(-2000) % 2**64) + field(20,3000)
+    # A separate tagless block checks the empty dense-tag array independently.
+    tagless_block=table+field(2,field(2,tagless))
+    (out / 'tagless.pbf').write_bytes(blob('OSMHeader',header)+blob('OSMData',tagless_block))
+    for compressed in [False,True]:
+        (out / ('compressed.osm.pbf' if compressed else 'raw.pbf')).write_bytes(blob('OSMHeader',header,compressed)+blob('OSMData',block,compressed))
+    # Small malformed archives exercise error paths without oversized allocations.
+    cases = {
+        'feature': blob('OSMHeader',field(4,b'HistoricalInformation')),
+        'truncated': blob('OSMHeader',header)+blob('OSMData',block)[:-1],
+        'no-header': blob('OSMData',block),
+        'strings': blob('OSMHeader',header)+blob('OSMData',field(1,field(1,b'wrong'))),
+        'array': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(2,packed(1,[2])+packed(8,[0])))),
+        'varint': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(1,bytes([8])+bytes([255])*10))),
+        'header-size': struct.pack('>I',65536),
+        'dense-tags': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(2,tagless+packed(10,[1,10])))),
+        'string-id': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(1,node+packed(2,[999])+packed(3,[1])))),
+        'deleted': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(1,node+field(4,field(6,0))))),
+        'delta-overflow': blob('OSMHeader',header)+blob('OSMData',table+field(2,field(2,packed(1,[zz(2**63-1),2])+packed(8,[0,0])+packed(9,[0,0])))),
+    }
+    for name,content in [('compression',field(4,b'x')),('inflate-size',field(2,16*1024*1024+1)+field(3,b'x')),
+                         ('zlib',field(2,10)+field(3,b'bad'))]:
+        h=field(1,b'OSMHeader')+field(3,len(content))
+        cases[name]=struct.pack('>I',len(h))+h+content
+    for name,data in cases.items():
+        (out / ('bad-'+name+'.pbf')).write_bytes(data)
+
+
 def create(out):
     create_demo(out / "tms.mbtiles")
     for extension in ("pmtiles", "gemf", "gpkg"):
@@ -220,4 +275,5 @@ def create(out):
     create_gemf(out)
     create_gpkg(out)
     create_gpkg_places(out)
+    create_osmpbf(out)
     (out / "cache" / "offlinemap").mkdir(parents=True)

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0]
+
+Expands offline map support beyond MBTiles.
+
+- Open PMTiles v3 maps with PNG/JPEG/WebP or PBF/MVT tiles, using uncompressed or gzip storage.
+- Open GEMF v4 raster maps, including split archives and multiple map sources.
+- Open GeoPackage raster maps with automatic EPSG:3857, EPSG:4326 and WGS84 UTM coordinate handling and resampling. Select between tile tables and search supported named POINT features in the same file.
+- Add experimental OSM XML and PBF browsing and place search, with cancellable initial import and a reusable local geometry cache. Render basic roads, buildings, water, places and multipolygons; report skipped incomplete or unsupported objects.
+- Preserve separate browsing positions and favorites for each selected map in multi-map containers.
+- Support pinch and spread gestures for zooming.
+
 ## [0.2.0]
 
 Adds vector maps, offline place search and saved locations.

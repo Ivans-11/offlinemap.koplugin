@@ -1,4 +1,16 @@
 return {
+    ["Invalid or unsupported OSM data."] = "OSM 数据无效或不受支持。",
+    ["Invalid or incomplete OSM PBF."] = "OSM PBF 文件无效或不完整。",
+    ["OSM PBF message exceeds the field limit."] = "OSM PBF 消息字段数量超过限制。",
+    ["OSM PBF string table exceeds the supported limit."] = "OSM PBF 字符串表超过支持的大小限制。",
+    ["OSM PBF history or deleted objects are not supported."] = "暂不支持 OSM PBF 历史版本或已删除对象。",
+    ["Unsupported required OSM PBF feature: %s."] = "不支持 OSM PBF 要求的特性：%s。",
+    ["OSM PBF block header exceeds the supported limit."] = "OSM PBF 数据块头部超过支持的大小限制。",
+    ["OSM PBF block exceeds the 16 MiB limit."] = "OSM PBF 数据块超过 16 MiB 限制。",
+    ["Unsupported OSM PBF compression; only raw and zlib are supported."] = "不支持此 OSM PBF 压缩方式，目前仅支持无压缩和 zlib。",
+    ["OSM PBF zlib data is invalid or incomplete."] = "OSM PBF 的 zlib 数据无效或不完整。",
+    ["Unsupported OSM PBF block type: %s."] = "不支持此 OSM PBF 数据块类型：%s。",
+
     ["Invalid or unsupported OSM XML."] = "OSM XML 文件无效或不受支持。",
     ["OSM multipolygon has ambiguous rings."] = "OSM 多边形环的连接存在歧义。",
     ["OSM multipolygon has incomplete rings."] = "OSM 多边形环不完整。",

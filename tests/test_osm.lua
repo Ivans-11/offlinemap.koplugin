@@ -113,3 +113,42 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     Source.prepare(path);map=Source.open(path);map:close();reset()
     restore()
 end)
+
+
+test('OSM PBF raw/zlib blocks preserve 64-bit references and share rendering, search and cache limits',function()
+    local restore=T.stubModules{
+        util={makePath=function() end},datastorage={getDataDir=function() return dir end},
+        ['libs/libkoreader-lfs']={attributes=function() return {size=1000,modification=1,change=1} end},
+    }
+    local Settings=require('offlinemap/settings')
+    for key,message in pairs({osm_objects='OSM exceeds the object limit (1).',osm_refs='OSM exceeds the reference limit (1).'}) do
+        local reset=T.stubModules{['offlinemap/settings']={get=function(name) return name==key and 1 or Settings.get(name) end}}
+        local ok,err=pcall(Source.prepare,dir..'/raw.pbf');assert(not ok);eq(err,message)
+        assert(not Source.ready(dir..'/raw.pbf'));reset()
+    end
+    local previous
+    for _,name in ipairs({'raw.pbf','compressed.osm.pbf'}) do
+        local path=dir..'/'..name
+        Source.prepare(path);assert(Source.ready(path))
+        local map=Source.open(path)
+        eq(tonumber(map.db:rowexec('SELECT count(*) FROM features')),3);eq(map.skipped,0)
+        eq(map.format,'osm.pbf');assert(require('offlinemap/renderer').supports(map:info()))
+        local svg=map:toSVG(map:getTile(0,0,0),256,'zh')
+        if previous then eq(svg,previous) end;previous=svg
+        local points={};map:eachPlace(function(p) points[p.text]=p end)
+        near(points.Tower.lat,0.000998);near(points.Tower.lon,-0.000997)
+        near(points.Lake.lon,0.000003);eq(points.Lake.names.zh,'测试湖泊')
+        near(points.Corner.lat,-1.000002);near(points.Corner.lon,-0.999997)
+        map:close()
+        local found=require('offlinemap/search').find(path,'测试湖','zh',string.lower,{lon=0,lat=0})
+        eq(#found.items,1);eq(found.items[1].text,'测试湖泊')
+    end
+    Source.prepare(dir..'/tagless.pbf')
+    local tagless=Source.open(dir..'/tagless.pbf')
+    eq(tonumber(tagless.db:rowexec('SELECT count(*) FROM features')),0);tagless:close()
+    for _,name in ipairs({'feature','truncated','no-header','strings','array','varint','header-size','compression','inflate-size','zlib','dense-tags','string-id','deleted','delta-overflow'}) do
+        local path=dir..'/bad-'..name..'.pbf'
+        assert(not pcall(Source.prepare,path),name);assert(not Source.ready(path))
+    end
+    restore()
+end)

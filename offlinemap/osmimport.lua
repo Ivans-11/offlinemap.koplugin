@@ -1,9 +1,9 @@
--- Bounded OSM XML -> indexed local geometry. One source object is held at a time.
+-- Bounded OSM objects -> indexed local geometry. One source object is held at a time.
 local _ = require("offlinemap/i18n")
 local Geo = require("offlinemap/geo")
 local Import = {max_bytes=64*1024*1024, max_object_refs=20000, max_tags=256}
 local function check(ok,message,...)
-    if not ok then error(_.format(message or "Invalid or unsupported OSM XML.",...),0) end
+    if not ok then error(_.format(message or "Invalid or unsupported OSM data.",...),0) end
 end
 local function id(s)
     check(type(s)=="string" and s:match('^%-?%d+$') and #s<=20)
@@ -125,39 +125,39 @@ function Import.build(db,path)
     end
     local copy_names=prepare('INSERT INTO names SELECT ?,lang,text FROM objectnames WHERE object=?')
     local current,bounds
-    local file=assert(io.open(path,'rb'))
-    local parsed,err=pcall(require('offlinemap/osmxml').read,file,function(tag,a,depth)
-        if depth==2 and tag=='bounds' then
-            local west,south,east,north=tonumber(a.minlon),tonumber(a.minlat),tonumber(a.maxlon),tonumber(a.maxlat)
-            check(Geo.finite(west) and Geo.finite(south) and Geo.finite(east) and Geo.finite(north)
-                and west>=-180 and east<=180 and south>=-90 and north<=90 and west<east and south<north)
-            local x0,y0=Geo.project(west,north,0)
-            local x1,y1=Geo.project(east,south,0)
-            bounds={x0,y0,x1,y1}
-        elseif depth==2 and (tag=='node' or tag=='way' or tag=='relation') then
-            objects=objects+1;check(objects<=max_objects,"OSM exceeds the object limit (%d).",max_objects)
-            current={type=tag,id=id(a.id),tags={},tag_count=0,refs={},visible=a.visible~='false'}
-            if tag=='node' then
-                local lon,lat=tonumber(a.lon),tonumber(a.lat)
-                check(Geo.finite(lon) and Geo.finite(lat) and math.abs(lon)<=180 and math.abs(lat)<=90)
-                current.x,current.y=Geo.project(lon,lat,0)
-                minx=math.min(minx,current.x);maxx=math.max(maxx,current.x);miny=math.min(miny,current.y);maxy=math.max(maxy,current.y)
-            end
-        elseif depth==3 and current then
-            if tag=='tag' then
-                current.tag_count=current.tag_count+1
-                check(current.tag_count<=Import.max_tags,"OSM object exceeds the 256 tag limit.")
-                check(a.k and a.v and #a.k<=256 and #a.v<=4096)
-                current.tags[a.k]=a.v
-            elseif tag=='nd' or tag=='member' then
-                references=references+1;check(references<=max_refs,"OSM exceeds the reference limit (%d).",max_refs)
-                check(#current.refs<Import.max_object_refs,"OSM object exceeds the reference limit.")
-                current.refs[#current.refs+1]={id=id(a.ref),type=a.type,role=a.role or ''}
-            end
+    local sink = {}
+    function sink.bounds(a)
+        local west,south,east,north=tonumber(a.minlon),tonumber(a.minlat),tonumber(a.maxlon),tonumber(a.maxlat)
+        check(Geo.finite(west) and Geo.finite(south) and Geo.finite(east) and Geo.finite(north)
+            and west>=-180 and east<=180 and south>=-90 and north<=90 and west<east and south<north)
+        local x0,y0=Geo.project(west,north,0)
+        local x1,y1=Geo.project(east,south,0)
+        bounds={x0,y0,x1,y1}
+    end
+    function sink.begin(tag,a)
+        objects=objects+1;check(objects<=max_objects,"OSM exceeds the object limit (%d).",max_objects)
+        current={type=tag,id=id(a.id),tags={},tag_count=0,refs={},visible=a.visible~='false'}
+        if tag=='node' then
+            local lon,lat=tonumber(a.lon),tonumber(a.lat)
+            check(Geo.finite(lon) and Geo.finite(lat) and math.abs(lon)<=180 and math.abs(lat)<=90)
+            current.x,current.y=Geo.project(lon,lat,0)
+            minx=math.min(minx,current.x);maxx=math.max(maxx,current.x);miny=math.min(miny,current.y);maxy=math.max(maxy,current.y)
         end
-    end,function(tag,depth)
-        if depth~=2 or not current or tag~=current.type then return end
+    end
+    function sink.tag(a)
+        current.tag_count=current.tag_count+1
+        check(current.tag_count<=Import.max_tags,"OSM object exceeds the 256 tag limit.")
+        check(a.k and a.v and #a.k<=256 and #a.v<=4096)
+        current.tags[a.k]=a.v
+    end
+    function sink.reference(a)
+        references=references+1;check(references<=max_refs,"OSM exceeds the reference limit (%d).",max_refs)
+        check(#current.refs<Import.max_object_refs,"OSM object exceeds the reference limit.")
+        current.refs[#current.refs+1]={id=id(a.ref),type=a.type,role=a.role or ''}
+    end
+    function sink.finish()
         local c=current;current=nil
+        local tag=c.type
         if not c.visible then return end
         if tag=='node' then
             node:reset():bind(c.id,c.x,c.y):step()
@@ -182,7 +182,10 @@ function Import.build(db,path)
             end
         elseif tag=='relation' then skipped=skipped+1
         end
-    end)
+    end
+    local parser = path:lower():match('%.pbf$') and 'osmpbf' or 'osmxml'
+    local file=assert(io.open(path,'rb'))
+    local parsed,err=pcall(require('offlinemap/'..parser).objects,file,sink)
     file:close();if not parsed then error(err,0) end
     check(objects>0 and minx<=maxx,"OSM contains no usable coordinates.")
     local points=prepare('SELECT r.node,n.x,n.y FROM refs r LEFT JOIN nodes n ON n.id=r.node WHERE r.way=? ORDER BY r.seq')

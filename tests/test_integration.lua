@@ -25,7 +25,7 @@ test("settings menu registration and independent per-map metadata", function()
     local registry = { known_providers = {} }
     local registrations, viewer, records = 0, nil, {}
     function registry:addProvider(extension, mimetype, provider)
-        eq(mimetype, ({osm="application/vnd.openstreetmap.data+xml", mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles",
+        eq(mimetype, ({pbf="application/vnd.openstreetmap.data+pbf", osm="application/vnd.openstreetmap.data+xml", mbtiles="application/x-mbtiles", pmtiles="application/vnd.pmtiles",
             gemf="application/x-gemf", gpkg="application/geopackage+sqlite3"})[extension])
         registrations = registrations + 1
         self.known_providers[provider.provider] = provider
@@ -68,7 +68,7 @@ test("settings menu registration and independent per-map metadata", function()
     local menu_registrations = 0
     plugin.ui = {menu={registerToMainMenu=function() menu_registrations=menu_registrations+1 end}}
     plugin:init(); plugin:init()
-    eq(registrations, 5); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
+    eq(registrations, 6); eq(menu_registrations, 2) -- each UI gets settings even if provider exists
     local menu_items, global_settings = {}, {}
     local previous_settings = G_reader_settings
     G_reader_settings = {

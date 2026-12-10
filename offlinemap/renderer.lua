@@ -51,7 +51,7 @@ function Renderer.dimensions(data)
     end
 end
 function Renderer.supports(info)
-    return info.format == "osm" or info.format == "image" or info.format == "png" or info.format == "jpeg" or info.format == "webp"
+    return info.format == "osm.pbf" or info.format == "osm" or info.format == "image" or info.format == "png" or info.format == "jpeg" or info.format == "webp"
         or info.format == "pbf" or info.format == "mvt"
 end
 function Renderer.new(info)

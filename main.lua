@@ -4,7 +4,7 @@ local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 local DocumentRegistry = require("document/documentregistry")
 local DocSettings = require("docsettings")
-local Source = require("offlinemap/mapsource")
+local Source = require("offlinemap/map_source")
 local logger = require("logger")
 
 local OfflineMap = WidgetContainer:extend{ name = "offlinemap", is_doc_only = false }
@@ -75,7 +75,7 @@ function OfflineMap:openFile(file, map_id)
             if maps then map_id = maps[1].id end
         end
         provider = Source.open(file, map_id)
-        local Renderer = require("offlinemap/renderer")
+        local Renderer = require("offlinemap/render/renderer")
         if not Renderer.supports(provider:info()) then
             error(_.format("Unsupported tile format: %s.", provider.format), 0)
         end
@@ -86,9 +86,9 @@ function OfflineMap:openFile(file, map_id)
         if saved_map then saved, favorites = saved_map.view, saved_map.favorites
         else saved, favorites = doc_settings:readSetting("offlinemap_view"), doc_settings:readSetting("offlinemap_favorites") end
         model = require("offlinemap/model").new(provider, Renderer.new(provider:info()), saved)
-        viewer = require("offlinemap/viewer"):new{
+        viewer = require("offlinemap/ui/viewer"):new{
             model = model,
-            favorites = require("offlinemap/favorites").restore(favorites, provider.zooms),
+            favorites = require("offlinemap/ui/favorites").restore(favorites, provider.zooms),
             on_save = function(state, favorites)
                 if saved_map then
                     saved_map.view = state

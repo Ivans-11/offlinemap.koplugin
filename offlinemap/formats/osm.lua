@@ -2,8 +2,8 @@
 local _ = require("offlinemap/i18n")
 local Geo = require("offlinemap/geo")
 local SQ3 = require("lua-ljsqlite3/init")
-local Import = require("offlinemap/osmimport")
-local Style = require("offlinemap/mapstyle")
+local Import = require("offlinemap/formats/osm_import")
+local Style = require("offlinemap/render/style")
 local OSM = {}
 OSM.__index = OSM
 local function location(path)

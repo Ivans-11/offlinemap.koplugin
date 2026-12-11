@@ -41,7 +41,7 @@ function Coordinates.show(viewer)
                     viewer.pan=nil
                     viewer:refresh(true)
                 end
-                if require("offlinemap/mapsource").contains(model.provider,lon,lat) == false then
+                if require("offlinemap/map_source").contains(model.provider,lon,lat) == false then
                     UIManager:show(require("ui/widget/confirmbox"):new{
                         text=_("The location is outside this map's known coverage. Continue anyway?"),
                         ok_text=_("Go to"), ok_callback=go,

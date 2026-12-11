@@ -1,4 +1,4 @@
--- OSM PBF blocks -> the same object events as osmxml. No complete map in memory.
+-- OSM PBF blocks -> the same object events as osm_xml. No complete map in memory.
 local _ = require('offlinemap/i18n')
 local ffi = require('ffi')
 local PBF = {}

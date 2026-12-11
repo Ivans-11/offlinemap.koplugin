@@ -1,7 +1,7 @@
 local T = ...
 local test, eq, near, dir = T.test, T.eq, T.near, T.dir
-local MBTiles = require("offlinemap/mbtiles")
-local Renderer = require("offlinemap/renderer")
+local MBTiles = require("offlinemap/formats/mbtiles")
+local Renderer = require("offlinemap/render/renderer")
 
 test("MBTiles uses a read-only connection and copies binary tile data", function()
     local map = MBTiles.open(dir .. "/sparse.mbtiles")
@@ -37,7 +37,7 @@ test("vector format recognition and invalid databases", function()
     end
 end)
 test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archives", function()
-    local Source = require("offlinemap/mapsource")
+    local Source = require("offlinemap/map_source")
     local supported, err = pcall(Source.open, dir .. "/book.epub")
     assert(not supported); eq(err, "Unsupported map file format: epub.")
     -- User demos share the drawn grid but exercise both container writers.
@@ -95,7 +95,7 @@ test("PMTiles directories, gzip, Hilbert coordinates, runs and malformed archive
 end)
 
 test("GEMF range ordering, source selection and split volume boundaries", function()
-    local Source = require("offlinemap/mapsource")
+    local Source = require("offlinemap/map_source")
     local path = dir .. "/split.gemf"
     eq(#Source.list(path), 2)
     local map = Source.open(path, 7)
@@ -112,7 +112,7 @@ test("GEMF range ordering, source selection and split volume boundaries", functi
     assert(not ok); eq(err, "Missing or unreadable GEMF volume."); map:close()
 end)
 test("GeoPackage local grids map source levels to XYZ and reject unsupported projections", function()
-    local Source = require("offlinemap/mapsource")
+    local Source = require("offlinemap/map_source")
     local path = dir .. "/region.gpkg"
     eq(#Source.list(path), 2)
     local map = Source.open(path, 'region"map')

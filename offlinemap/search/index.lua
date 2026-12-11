@@ -1,5 +1,5 @@
 local _ = require("offlinemap/i18n")
-local Source = require("offlinemap/mapsource")
+local Source = require("offlinemap/map_source")
 local SQ3 = require("lua-ljsqlite3/init")
 local Index = {}
 Index.__index = Index

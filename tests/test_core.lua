@@ -1,7 +1,7 @@
 local T = ...
 local test, eq, near, dir = T.test, T.eq, T.near, T.dir
 local Geo = require("offlinemap/geo")
-local MBTiles = require("offlinemap/mbtiles")
+local MBTiles = require("offlinemap/formats/mbtiles")
 local Model = require("offlinemap/model")
 
 test("Mercator round trips, poles and TMS conversion", function()
@@ -152,9 +152,9 @@ test("viewport labels cross tile seams, avoid overlap and reuse cached anchors",
 end)
 
 local readFixture = T.readFixture
-local Renderer = require("offlinemap/renderer")
+local Renderer = require("offlinemap/render/renderer")
 local function tileData(name)
-    local map = require("offlinemap/mbtiles").open(dir .. "/" .. name .. ".mbtiles")
+    local map = require("offlinemap/formats/mbtiles").open(dir .. "/" .. name .. ".mbtiles")
     local data = map:getTile(2, 1, 0)
     map:close()
     return data
@@ -195,8 +195,8 @@ test("raster dimensions are validated and conversion failures release images", f
     restore()
 end)
 test("MVT raw/gzip geometry and bounded decoding", function()
-    local Vector = require("offlinemap/vector")
-    local Style = require("offlinemap/mapstyle")
+    local Vector = require("offlinemap/render/mvt")
+    local Style = require("offlinemap/render/style")
     assert(Style.path("transportation",2,"primary",10))
     eq(Style.path("transportation",2,"footway",10),nil)
     assert(Style.path("transportation",2,"footway",16):find("stroke-dasharray",1,true))

@@ -1,6 +1,6 @@
 -- Adapt native raster matrices to the shared XYZ view. No database or UI code.
 local Geo = require("offlinemap/geo")
-local Projection = require("offlinemap/projection")
+local Projection = require("offlinemap/render/projection")
 local Grid = {}
 Grid.__index = Grid
 local function rounded(value)

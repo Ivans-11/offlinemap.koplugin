@@ -2,7 +2,7 @@
 -- No external styles, fonts or native map engine are required.
 local _ = require("offlinemap/i18n")
 local Settings = require("offlinemap/settings")
-local Style = require("offlinemap/mapstyle")
+local Style = require("offlinemap/render/style")
 local Vector = {}
 local MAX_BYTES = 4 * 1024 * 1024
 

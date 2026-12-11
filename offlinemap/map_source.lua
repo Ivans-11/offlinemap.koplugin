@@ -22,7 +22,7 @@ local function provider(path)
     local extension = path:lower():match("%.([^./]+)$") or ""
     for _, format in ipairs(Source.formats) do
         if extension == format.extension then
-            return require("offlinemap/" .. (format.provider or extension))
+            return require("offlinemap/formats/" .. (format.provider or extension))
         end
     end
     error(_.format("Unsupported map file format: %s.", extension), 0)
@@ -46,7 +46,7 @@ function Source.searchable(map) return map.kind == "vector" or map.searchable ==
 function Source.eachPlace(map, visit)
     if map.eachPlace then return map:eachPlace(visit) end
     assert(map.kind == "vector", _("This map has no searchable place names."))
-    local Vector, Geo = require("offlinemap/vector"), require("offlinemap/geo")
+    local Vector, Geo = require("offlinemap/render/mvt"), require("offlinemap/geo")
     local skipped = 0
     map:eachTile(function(z,x,y,data)
         local ok,points = pcall(Vector.places,data)

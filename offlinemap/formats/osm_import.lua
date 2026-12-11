@@ -183,9 +183,9 @@ function Import.build(db,path)
         elseif tag=='relation' then skipped=skipped+1
         end
     end
-    local parser = path:lower():match('%.pbf$') and 'osmpbf' or 'osmxml'
+    local parser = path:lower():match('%.pbf$') and 'osm_pbf' or 'osm_xml'
     local file=assert(io.open(path,'rb'))
-    local parsed,err=pcall(require('offlinemap/'..parser).objects,file,sink)
+    local parsed,err=pcall(require('offlinemap/formats/'..parser).objects,file,sink)
     file:close();if not parsed then error(err,0) end
     check(objects>0 and minx<=maxx,"OSM contains no usable coordinates.")
     local points=prepare('SELECT r.node,n.x,n.y FROM refs r LEFT JOIN nodes n ON n.id=r.node WHERE r.way=? ORDER BY r.seq')

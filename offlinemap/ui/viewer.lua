@@ -16,7 +16,7 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local InfoMessage = require("ui/widget/infomessage")
 local Geo = require("offlinemap/geo")
 local logger = require("logger")
-local location_icon = debug.getinfo(1, "S").source:sub(2):match("^(.*)/") .. "/icons/location.svg"
+local location_icon = debug.getinfo(1, "S").source:sub(2):match("^(.*)/") .. "/../icons/location.svg"
 
 local Canvas = Widget:extend{}
 function Canvas:paintTo(bb, x, y)
@@ -73,9 +73,9 @@ function Viewer:init()
             { icon = "chevron.right", height = button_height, enabled_func = function() return #self.model.future > 0 end,
                 callback = function() self:onHistoryForward() end },
             { icon = "appbar.search", height = button_height,
-                callback = function() require("offlinemap/search").showMenu(self) end },
+                callback = function() require("offlinemap/ui/search").showMenu(self) end },
             { icon = "star.empty", height = button_height,
-                callback = function() require("offlinemap/favorites").show(self) end },
+                callback = function() require("offlinemap/ui/favorites").show(self) end },
             { icon = "info", height = button_height, callback = function() self:showInfo() end },
             { icon = "close", height = button_height, callback = function() self:onClose() end },
         } },

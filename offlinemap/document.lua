@@ -1,8 +1,8 @@
 -- Minimal document interface for KOReader's native metadata and cover cache.
 -- Interactive viewing remains handled by the auxiliary provider's openFile.
-local Source = require("offlinemap/mapsource")
+local Source = require("offlinemap/map_source")
 local Model = require("offlinemap/model")
-local Renderer = require("offlinemap/renderer")
+local Renderer = require("offlinemap/render/renderer")
 local Document = {}
 Document.__index = Document
 

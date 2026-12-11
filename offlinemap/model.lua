@@ -8,7 +8,7 @@ end
 function Model.new(provider, renderer, saved)
     local self = setmetatable({ provider = provider, renderer = renderer,
         cache = LRU.new(48, 2 * 1024 * 1024, true), tile_size = 256,
-        labels = require("offlinemap/labels").new() }, Model)
+        labels = require("offlinemap/render/labels").new() }, Model)
     self:reset()
     if type(saved) == "table" and Geo.finite(saved.z) and Geo.finite(saved.x) and Geo.finite(saved.y) then
         for _, z in ipairs(provider.zooms) do

@@ -5,8 +5,8 @@ local SQ3 = require("lua-ljsqlite3/init")
 local ffi = require("ffi")
 local GPKG = {}
 GPKG.__index = GPKG
-local Projection = require("offlinemap/projection")
-local Grid = require("offlinemap/rastergrid")
+local Projection = require("offlinemap/render/projection")
+local Grid = require("offlinemap/render/raster_grid")
 local function check(value, message)
     if not value then error(_(message or "Invalid GeoPackage tile matrix."), 0) end
     return value
@@ -88,7 +88,7 @@ function GPKG.open(path, layer)
         self.start, self.zooms = self.grid.start, self.grid.zooms
         self.search_id = self.selected.id
         -- Optional feature metadata must not prevent browsing a valid raster map.
-        local found,tables,skipped = pcall(require("offlinemap/gpkgplaces").tables,self.db)
+        local found,tables,skipped = pcall(require("offlinemap/formats/gpkg_places").tables,self.db)
         self.point_tables = found and tables or {}
         self.skipped_tables = found and skipped or 1
         self.searchable = #self.point_tables > 0
@@ -111,7 +111,7 @@ function GPKG:readTile(level,x,y)
     return data
 end
 function GPKG:eachPlace(visit)
-    return self.skipped_tables + require("offlinemap/gpkgplaces").each(
+    return self.skipped_tables + require("offlinemap/formats/gpkg_places").each(
         self.db,self.point_tables,visit,self.zooms[#self.zooms])
 end
 function GPKG:info()

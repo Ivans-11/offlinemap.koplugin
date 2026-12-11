@@ -23,7 +23,7 @@ function Labels:paint(bb, labels, x, y, width, height, view)
     local TextWidget = require('ui/widget/textwidget')
     local Font = require('ui/font')
     local BB = require('ffi/blitbuffer')
-    require('offlinemap/mapstyle').sortLabels(labels)
+    require('offlinemap/render/style').sortLabels(labels)
     local occupied, seen = {}, {}
     -- Bound shaping and collision work independently of the number of visible tiles.
     for i=1,math.min(#labels,256) do

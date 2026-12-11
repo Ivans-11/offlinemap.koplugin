@@ -1,7 +1,7 @@
 local T = ...
 local eq, near = T.eq, T.near
-local Projection = require("offlinemap/projection")
-local Grid = require("offlinemap/rastergrid")
+local Projection = require("offlinemap/render/projection")
+local Grid = require("offlinemap/render/raster_grid")
 T.test("CRS transforms agree with independent control points", function()
     local cases = {
         {3857, 180,0,20037508.342789244,0},
@@ -38,7 +38,7 @@ T.test("raster reprojection stitches rectangular tiles and releases images on fa
                 return BB.Color8((data.x*128+x+data.y*256+y)%251)
             end, free=function() freed=freed+1 end}
         end}
-    local Warp = require("offlinemap/rasterwarp")
+    local Warp = require("offlinemap/render/raster_warp")
     local request = grid:tile(0,0,0)
     local image, err = Warp.render(renderer,request,256)
     assert(image and not err)
@@ -65,7 +65,7 @@ T.test("geographic grids resample latitude and locate missing tiles without shif
     eq(y,7) -- Mercator's northern edge is ~85 degrees, not the geographic pole.
 end)
 T.test("GeoPackage reprojection runs through the shared renderer and model cache", function()
-    local Renderer = require("offlinemap/renderer")
+    local Renderer = require("offlinemap/render/renderer")
     local BB = require("ffi/blitbuffer")
     local source = BB.new(256,256,BB.TYPE_BB8)
     source:fill(BB.COLOR_WHITE)
@@ -78,7 +78,7 @@ T.test("GeoPackage reprojection runs through the shared renderer and model cache
         end,
         scaleBlitBuffer=function(_,image) return image end,
     }}
-    local map = require("offlinemap/mapsource").open(T.dir .. "/geographic.gpkg")
+    local map = require("offlinemap/map_source").open(T.dir .. "/geographic.gpkg")
     local model = require("offlinemap/model").new(map,Renderer.new(map:info()))
     local image = assert(model:tile(1,0,0))
     eq(image:getPixel(0,0).a,255); eq(image:getPixel(255,255).a,255)

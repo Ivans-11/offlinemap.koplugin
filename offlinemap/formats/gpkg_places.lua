@@ -1,6 +1,6 @@
 -- GeoPackage point-table discovery and bounded GeoPackageBinary/WKB decoding.
 local Geo = require("offlinemap/geo")
-local Projection = require("offlinemap/projection")
+local Projection = require("offlinemap/render/projection")
 local ffi = require("ffi")
 local Places = {}
 local function quote(s) return '"' .. s:gsub('"','""') .. '"' end

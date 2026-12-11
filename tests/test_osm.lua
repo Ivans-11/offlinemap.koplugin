@@ -1,13 +1,13 @@
 local T = ...
 local test, eq, near, dir = T.test, T.eq, T.near, T.dir
-local Source = require('offlinemap/mapsource')
-local Import = require('offlinemap/osmimport')
+local Source = require('offlinemap/map_source')
+local Import = require('offlinemap/formats/osm_import')
 local function write(path,data)
     local file=assert(io.open(path,'wb'));file:write(data);file:close()
 end
 
 test('OSM streaming XML handles boundaries and entities and rejects unsafe or incomplete input',function()
-    local XML=require('offlinemap/osmxml')
+    local XML=require('offlinemap/formats/osm_xml')
     local function parse(data,chunk)
         local position,names=1,{}
         XML.read({read=function()
@@ -78,7 +78,7 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     -- A spanning feature must be found via its ancestor cell in all four quadrants.
     for x=127,128 do for y=127,128 do assert(map:toSVG(map:getTile(8,x,y),256,'zh')) end end
     -- The descriptor path must reach the shared renderer, including budget errors.
-    local Renderer=require('offlinemap/renderer')
+    local Renderer=require('offlinemap/render/renderer')
     local render_restore=T.stubModules{['ffi/util']={}}
     local BB=require('ffi/blitbuffer');render_restore()
     local renderer=setmetatable({vector=true,BB=BB,RenderImage={
@@ -92,7 +92,7 @@ test('OSM cache resolves ways and multipolygon holes, searches names and preserv
     local places={};map:eachPlace(function(p) places[p.text]=p end)
     eq(places.Lake.names.zh,'测试湖泊');near(places.Lake.lon,0);near(places.Lake.lat,0)
     assert(places['Café & thé']);map:close()
-    local found=require('offlinemap/search').find(path,'测试湖','zh',string.lower,{lon=0,lat=0})
+    local found=require('offlinemap/search/query').find(path,'测试湖','zh',string.lower,{lon=0,lat=0})
     eq(#found.items,1);eq(found.items[1].text,'测试湖泊')
     local build=Import.build
     Import.build=function() error('unexpected rebuild') end
@@ -139,7 +139,7 @@ test('OSM PBF raw/zlib blocks preserve 64-bit references and share rendering, se
         Source.prepare(path);assert(Source.ready(path))
         local map=Source.open(path)
         eq(tonumber(map.db:rowexec('SELECT count(*) FROM features')),3);eq(map.skipped,0)
-        eq(map.format,'osm.pbf');assert(require('offlinemap/renderer').supports(map:info()))
+        eq(map.format,'osm.pbf');assert(require('offlinemap/render/renderer').supports(map:info()))
         local svg=map:toSVG(map:getTile(0,0,0),256,'zh')
         if previous then eq(svg,previous) end;previous=svg
         local points={};map:eachPlace(function(p) points[p.text]=p end)
@@ -147,7 +147,7 @@ test('OSM PBF raw/zlib blocks preserve 64-bit references and share rendering, se
         near(points.Lake.lon,0.000003);eq(points.Lake.names.zh,'测试湖泊')
         near(points.Corner.lat,-1.000002);near(points.Corner.lon,-0.999997)
         map:close()
-        local found=require('offlinemap/search').find(path,'测试湖','zh',string.lower,{lon=0,lat=0})
+        local found=require('offlinemap/search/query').find(path,'测试湖','zh',string.lower,{lon=0,lat=0})
         eq(#found.items,1);eq(found.items[1].text,'测试湖泊')
     end
     Source.prepare(dir..'/tagless.pbf')

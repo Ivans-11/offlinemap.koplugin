@@ -60,7 +60,7 @@ function Renderer.new(info)
 end
 function Renderer:render(data, size, zoom, height)
     if type(data) == "table" and data.raster_grid then
-        return require("offlinemap/rasterwarp").render(self,data,size)
+        return require("offlinemap/render/raster_warp").render(self,data,size)
     end
     height = height or size
     if type(data) == "string" and #data > 4 * 1024 * 1024 then return nil, _("Tile exceeds the 4 MiB limit.") end
@@ -72,7 +72,7 @@ function Renderer:render(data, size, zoom, height)
         if not svg then return nil end
         data,labels = svg,names
     elseif self.vector then
-        local converted, svg, names = pcall(require("offlinemap/vector").toSVG, data, size,
+        local converted, svg, names = pcall(require("offlinemap/render/mvt").toSVG, data, size,
             _.locale():match("^[^_]+"), zoom)
         if not converted then return nil, _.format("Vector tile decoding failed: %s", tostring(svg)) end
         data, labels = svg, names

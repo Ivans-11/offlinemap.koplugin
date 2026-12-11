@@ -1,7 +1,7 @@
 local T = ...
 local test, eq, near, dir = T.test, T.eq, T.near, T.dir
 local Geo = require("offlinemap/geo")
-local MBTiles = require("offlinemap/mbtiles")
+local MBTiles = require("offlinemap/formats/mbtiles")
 
 test("search index reuse, invalidation, translations and ranking before limiting", function()
     local revision = 1
@@ -13,8 +13,8 @@ test("search index reuse, invalidation, translations and ranking before limiting
         end},
     }
     local center = {lon=0, lat=0}
-    local Index = require("offlinemap/searchindex")
-    local Search = require("offlinemap/search")
+    local Index = require("offlinemap/search/index")
+    local Search = require("offlinemap/search/query")
     for _, scheme in ipairs({"tms", "xyz"}) do
         local path = dir .. "/search-" .. scheme .. ".mbtiles"
         local found = Search.find(path, "TOWN &", "zh", string.lower, center)
@@ -89,16 +89,16 @@ test("GeoPackage point names, coordinate transforms and per-map index reuse", fu
         util={makePath=function() end}, datastorage={getDataDir=function() return dir end},
         ["libs/libkoreader-lfs"]={attributes=function() return {size=1,modification=1,change=1} end},
     }
-    local Source = require("offlinemap/mapsource")
-    local Search = require("offlinemap/search")
+    local Source = require("offlinemap/map_source")
+    local Search = require("offlinemap/search/query")
     local path, center = dir .. "/places.gpkg", {lon=2.2945,lat=48.8584}
     local map = Source.open(path,'region"map')
     assert(Source.searchable(map)); map:close()
     map = Source.open(dir .. "/region.gpkg")
     assert(not Source.searchable(map)); map:close()
-    assert(not require("offlinemap/searchindex").ready(path,'region"map'))
+    assert(not require("offlinemap/search/index").ready(path,'region"map'))
     local found = Search.find(path,"tower","zh",string.lower,center,'region"map')
-    assert(require("offlinemap/searchindex").ready(path,'region"map'))
+    assert(require("offlinemap/search/index").ready(path,'region"map'))
     eq(#found.items,3); eq(found.items[1].text,"铁塔"); eq(found.items[2].text,"花园")
     near(found.items[1].lon,center.lon); near(found.items[1].lat,center.lat)
     eq(found.items[1].z,3); eq(found.skipped,3)
@@ -108,7 +108,7 @@ test("GeoPackage point names, coordinate transforms and per-map index reuse", fu
     near(chinese.items[1].lon,2.5); near(chinese.items[1].lat,48.8)
     local other = Search.find(path,"铁塔","zh",string.lower,center,"second")
     eq(#other.items,1); eq(other.items[1].z,2)
-    local Places = require("offlinemap/gpkgplaces")
+    local Places = require("offlinemap/formats/gpkg_places")
     local each = Places.each
     Places.each = function() error("unexpected feature scan") end
     eq(#Search.find(path,"铁塔","zh",string.lower,center,'region"map').items,1)

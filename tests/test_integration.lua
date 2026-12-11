@@ -1,9 +1,9 @@
 local T = ...
 local test, eq, near, dir = T.test, T.eq, T.near, T.dir
 local I18n = require("offlinemap/i18n")
-local MBTiles = require("offlinemap/mbtiles")
+local MBTiles = require("offlinemap/formats/mbtiles")
 local Model = require("offlinemap/model")
-local Renderer = require("offlinemap/renderer")
+local Renderer = require("offlinemap/render/renderer")
 local configWidget = {new=function(_, config) return config end}
 
 test("locale catalogs support extension and fall back to English", function()
@@ -46,9 +46,9 @@ test("search availability, result details and favorite jumps", function()
     local viewer = {model=model, favorites={{name="自强收藏",z=3,x=2.125,y=2.5}},
         highlightResult=function() highlighted=true end}
     local function submit()
-        require("offlinemap/search").showMenu(viewer)
+        require("offlinemap/ui/search").showMenu(viewer)
         eq(shown.buttons[1][1].enabled,enabled)
-        require("offlinemap/search").show(viewer)
+        require("offlinemap/ui/search").show(viewer)
         shown.buttons[1][2].callback()
     end
     submit()
@@ -80,7 +80,7 @@ test("coordinate entry works on raster maps and validates before adding history"
     model.provider.zooms={1,3} -- a gap must not be accepted as a supported zoom
     local start=model:state()
     local viewer={model=model,refresh=function() refreshed=true end}
-    require("offlinemap/search").showMenu(viewer)
+    require("offlinemap/ui/search").showMenu(viewer)
     local menu=shown
     assert(menu.modal) -- Must appear above the modal map viewer.
     eq(menu.buttons[1][1].enabled,false)
@@ -142,7 +142,7 @@ test("background search cancellation, failures and saving results as favorites",
                 task,owner=fn,o; o.dismiss_callback=function() resume(false) end
                 return coroutine.yield()
             end},
-        ["offlinemap/searchindex"]={ready=function() return false end, open=function()
+        ["offlinemap/search/index"]={ready=function() return false end, open=function()
             return {find=function() return {items={{text="Home park",z=3,lon=0,lat=0}},skipped=0,limited=false} end,
                 close=function() end}
         end},
@@ -157,7 +157,7 @@ test("background search cancellation, failures and saving results as favorites",
         highlightResult=function() highlights=highlights+1 end,
         onFlushSettings=function(self) assert(self.favorites_dirty); saves=saves+1; return true end}
     local function submit()
-        require("offlinemap/search").show(viewer); shown.buttons[1][2].callback(); return shown
+        require("offlinemap/ui/search").show(viewer); shown.buttons[1][2].callback(); return shown
     end
     local result=submit()
     eq(result.item_table[1].text,"Favorite: Home"); eq(coroutine.status(worker),"suspended")
@@ -206,9 +206,9 @@ test("settings menu registration and independent per-map metadata", function()
     end
     local pending,cancel,fail=false,false,false
     local refresh_events = {}
-    local source=require("offlinemap/mapsource")
+    local source=require("offlinemap/map_source")
     local stubs = {
-        ["offlinemap/mapsource"] = setmetatable({
+        ["offlinemap/map_source"] = setmetatable({
             ready=function(file) return not pending and source.ready(file) end,
             prepare=function() if fail then error("import failed") end; pending=false end,
         },{__index=source}),
@@ -226,8 +226,8 @@ test("settings menu registration and independent per-map metadata", function()
                 flush=function() return dir end,
             }
         end},
-        ["offlinemap/renderer"] = {supports=Renderer.supports, new=function() return {} end},
-        ["offlinemap/viewer"] = {new=function(_, config) return config end},
+        ["offlinemap/render/renderer"] = {supports=Renderer.supports, new=function() return {} end},
+        ["offlinemap/ui/viewer"] = {new=function(_, config) return config end},
         ["ui/uimanager"] = {
             show=function(_, widget) viewer=widget end, close=function() end,
             broadcastEvent=function(_, event) refresh_events[#refresh_events+1]=event end,
@@ -369,7 +369,7 @@ test("viewer keys and rotation preserve map state and toolbar navigation", funct
     end
     local restore = T.stubModules(stubs)
     local model = Model.new(MBTiles.open(dir .. "/tms.mbtiles"), {})
-    local viewer = dofile("offlinemap/viewer.lua"):new{model=model}
+    local viewer = dofile("offlinemap/ui/viewer.lua"):new{model=model}
     viewer:init()
     local bb={}
     viewer:highlightResult(); eq(highlight_timer,nil)
